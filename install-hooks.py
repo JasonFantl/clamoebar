@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Add the critters hooks to ~/.claude/settings.json (user level, so every
+Claude Code session reports, including the VS Code extension's).
+
+Keeps every hook you already have, makes a backup first, and is safe to run
+twice. Run with --remove to take the critters hooks back out.
+"""
+import json, shutil, sys, time
+from pathlib import Path
+
+PORT = 7357
+EVENTS = [
+    "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+    "PostToolUseFailure", "PermissionRequest", "PermissionDenied",
+    "Notification", "Elicitation", "ElicitationResult",
+    "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd",
+    "PreCompact", "PostCompact",
+]
+# Silent and fast: if critters is not running, curl fails in a millisecond
+# and `|| true` keeps Claude Code from showing a hook error.
+COMMAND = (
+    "curl -s -m 1 -o /dev/null -H 'Content-Type: application/json' "
+    # Says whether the session runs in a terminal or the VS Code extension.
+    '-H "X-Critters-Host: $CLAUDE_CODE_ENTRYPOINT" '
+    f"--data-binary @- http://127.0.0.1:{PORT}/hook || true"
+)
+HANDLER = {"type": "command", "command": COMMAND, "timeout": 2}
+
+
+def is_ours(group):
+    # By URL, so older versions of the command are replaced too.
+    return any(f"127.0.0.1:{PORT}/hook" in h.get("command", "") for h in group.get("hooks", []))
+
+
+def main():
+    path = Path.home() / ".claude" / "settings.json"
+    settings = json.loads(path.read_text()) if path.exists() else {}
+    if path.exists():
+        backup = path.with_name(f"settings.json.bak-{int(time.time())}")
+        shutil.copy2(path, backup)
+        print(f"backup: {backup}")
+
+    hooks = settings.setdefault("hooks", {})
+    remove = "--remove" in sys.argv
+    for event in EVENTS:
+        groups = [g for g in hooks.get(event, []) if not is_ours(g)]
+        if not remove:
+            groups.append({"hooks": [HANDLER]})
+        if groups:
+            hooks[event] = groups
+        else:
+            hooks.pop(event, None)
+    if not hooks:
+        settings.pop("hooks")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(settings, indent=2) + "\n")
+    print(("removed critters hooks from " if remove else "installed critters hooks in ") + str(path))
+    print("new Claude Code sessions pick this up; restart open ones (or reload the VS Code window)")
+
+
+if __name__ == "__main__":
+    main()

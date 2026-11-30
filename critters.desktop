@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=critters
+Comment=One creature per Claude Code session, living in the top bar
+Exec=critters
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

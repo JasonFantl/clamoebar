@@ -1,0 +1,8 @@
+/target/
+# Built program: it contains paths from the machine that built it.
+/critters
+# Personal notes.
+/CLAUDE.md
+/.claude/
+__pycache__/
+*.ppm
