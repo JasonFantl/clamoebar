@@ -316,6 +316,9 @@ fn on_timer(_: Instant, _: &mut (), app: &mut App) -> TimeoutAction {
     })
 }
 
+/// Tool results can be big, and an event cut short is an event lost.
+const MAX_EVENT: u64 = 64 << 20;
+
 /// Read POSTed hook JSON and forward it. Always answers 200 with an empty body,
 /// which Claude Code treats as "no opinion": the action proceeds.
 fn serve(server: tiny_http::Server, send: impl Fn(Value)) {
@@ -329,7 +332,7 @@ fn serve(server: tiny_http::Server, send: impl Fn(Value)) {
         }
         if *req.method() == tiny_http::Method::Post {
             let mut body = String::new();
-            let _ = req.as_reader().take(1 << 20).read_to_string(&mut body);
+            let _ = req.as_reader().take(MAX_EVENT).read_to_string(&mut body);
             if let Ok(mut v) = serde_json::from_str::<Value>(&body) {
                 // Where the session runs ("cli", "claude-vscode"), from the hook's environment.
                 let host = req.headers().iter().find(|h| h.field.equiv("X-Critters-Host"));
@@ -1419,12 +1422,16 @@ mod tests {
             .output()
             .unwrap();
         assert_eq!(code.stdout, b"403");
+        // A big one gets through whole.
+        let big = std::env::temp_dir().join(format!("critters-big-{}.json", std::process::id()));
+        std::fs::write(&big, json!({"session_id": "x", "hook_event_name": "Stop", "tool_response": "x".repeat(5 << 20)}).to_string()).unwrap();
         let status = std::process::Command::new("curl")
-            .args(["-s", "-m", "2", "-o", "/dev/null", "-H", "Content-Type: application/json"])
-            .args(["--data-binary", r#"{"session_id":"x","hook_event_name":"Stop"}"#])
+            .args(["-s", "-m", "5", "-o", "/dev/null", "-H", "Content-Type: application/json"])
+            .args(["--data-binary", &format!("@{}", big.display())])
             .arg(format!("http://{addr}/hook"))
             .status()
             .unwrap();
+        std::fs::remove_file(&big).unwrap();
         assert!(status.success());
         let mut el: super::EventLoop<Option<serde_json::Value>> = super::EventLoop::try_new().unwrap();
         el.handle()

@@ -1128,7 +1128,10 @@ impl Scene {
                 last_status: None,
             });
         }
+        let before = self.critters.len();
         self.critters.retain(|c| world.get(&c.id).is_some_and(|s| !s.hidden));
+        // One less to draw is a change too, even if nobody is left.
+        let removed = self.critters.len() != before;
 
         let (bar, floor, w_px) = (self.bar_ground(), self.floor(), self.w as f32);
         self.plan_group(world, dt);
@@ -1141,7 +1144,7 @@ impl Scene {
         let hovered = self.hovered.clone();
         let pointer = self.pointer;
         let mut gone = vec![];
-        let mut changed = false;
+        let mut changed = removed;
         let cfg = &self.cfg;
 
         for c in self.critters.iter_mut() {
@@ -1952,7 +1955,8 @@ fn build(
         (lines, Rect { x: lx, y: ly.max(0), w: lw, h: lh })
     });
     let prop_cell = if c.show.is_some() { cfg.cell_out } else { cfg.cell_bar };
-    let mut props = c.props.clone();
+    // It drops what it was holding as it evaporates.
+    let mut props = if c.fade > 0.6 { c.props.clone() } else { vec![] };
     if c.kid_mode == KidMode::Leash {
         for k in c.kids.iter().filter(|k| k.phase == KidPhase::Wander) {
             let kx = k.x;
@@ -2319,6 +2323,33 @@ mod tests {
         run(&mut sc, &mut w, 6.0);
         assert_eq!(sc.critters[0].kids.len(), 1, "absorbed after returning");
         assert_eq!(sc.critters[0].kids[0].id, "k2");
+    }
+
+    /// The last blob to go takes everything it drew with it, whatever it was
+    /// in the middle of. Seen for real: a balloon left on an empty desktop.
+    #[test]
+    fn nothing_is_left_behind_when_the_last_session_ends() {
+        for &kind in travel::ALONG.iter().chain(travel::ACROSS).chain(travel::OVER) {
+            let (mut sc, mut w) = (scene(), World::default());
+            let t = Instant::now();
+            w.apply(&ev("UserPromptSubmit", json!({})), t);
+            run(&mut sc, &mut w, 0.5);
+            let to = sc.critters[0].x + 190.0;
+            sc.force_trip("a", kind, to);
+            run(&mut sc, &mut w, 1.2);
+            w.apply(&ev("SessionEnd", json!({})), t);
+            // Exactly what the app does: draw only when something changed.
+            let mut on_screen = true;
+            for _ in 0..90 {
+                let (changed, gone) = sc.step(&mut w, t, 0.033);
+                let any = !gone.is_empty();
+                gone.iter().for_each(|id| w.remove(id));
+                if changed || any {
+                    on_screen = sc.critters.iter().any(|c| c.render.is_some());
+                }
+            }
+            assert!(!on_screen, "{kind:?} left something on the screen");
+        }
     }
 
     #[test]

@@ -5,9 +5,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
 
-/// When the last background subagent finishes, Claude usually picks its report
-/// up within a couple of seconds. Wait this long before calling it done.
-pub const SETTLE: Duration = Duration::from_secs(3);
+/// When a background subagent finishes, Claude usually picks its report up
+/// within a few seconds. Wait this long for that before calling it done.
+pub const SETTLE: Duration = Duration::from_secs(6);
 /// A subagent silent this long is assumed gone without a SubagentStop. Longer
 /// than the longest foreground command (10 minutes).
 pub const SUBAGENT_STALE: Duration = Duration::from_secs(15 * 60);
@@ -107,8 +107,11 @@ pub struct Session {
     /// The main thread's turn ended. With subagents still running, the session
     /// is still working.
     turn_over: bool,
-    /// The last subagent finished after the turn did: done at this time,
-    /// unless Claude picks up again first.
+    /// Subagents that finished, but whose reports Claude has not read yet. It
+    /// may read them one at a time, with a turn for each.
+    unread: Vec<String>,
+    /// The turn is over and so are its subagents: done at this time, unless
+    /// Claude picks up a report first.
     done_at: Option<Instant>,
     anon: u32,
     pub stumble_until: Option<Instant>,
@@ -165,7 +168,15 @@ impl Session {
     /// The main thread stopped. That is only "done" if no subagent is running.
     fn end_turn(&mut self, now: Instant) {
         self.turn_over = true;
-        let next = if self.subagent_ids.is_empty() {
+        let next = if self.subagent_ids.is_empty() && self.unread.is_empty() {
+            self.done_at = None;
+            Status::Done
+        } else if self.subagent_ids.is_empty() && self.status == Status::Working {
+            // One finished just before the turn did. Claude is about to start
+            // again to read its report.
+            self.done_at = Some(now + SETTLE);
+            Status::Working
+        } else if self.subagent_ids.is_empty() {
             self.done_at = None;
             Status::Done
         } else if self.status == Status::NeedsYou && self.asker.as_ref().is_some_and(|a| self.subagent_ids.contains(a)) {
@@ -209,6 +220,11 @@ impl Session {
             _ => self.work_since = None,
         }
     }
+}
+
+/// A background task's report, rather than something you typed.
+fn is_report(prompt: &str) -> bool {
+    prompt.trim_start().starts_with("<task-notification>") || prompt.contains("\n<task-notification>")
 }
 
 /// Keep only characters the pixel font can draw; squash the rest to spaces.
@@ -296,6 +312,7 @@ impl World {
             subagent_ids: vec![],
             subagent_seen: HashMap::new(),
             turn_over: false,
+            unread: vec![],
             done_at: None,
             anon: 0,
             stumble_until: None,
@@ -377,6 +394,7 @@ impl World {
                     s.kicks = 0;
                     s.subagent_ids.clear();
                     s.subagent_seen.clear();
+                    s.unread.clear();
                 }
                 if let Some(t) = ev.get("session_title").and_then(Value::as_str) {
                     s.title = clean_title(t, 24);
@@ -384,8 +402,17 @@ impl World {
             }
             "UserPromptSubmit" | "UserPromptExpansion" => {
                 s.prompted_at = SystemTime::now();
+                // Reports come as prompts too, with the subagent's id in them.
+                if let Some(p) = ev.get("prompt").and_then(Value::as_str) {
+                    let before = s.unread.len();
+                    s.unread.retain(|id| !p.contains(id.as_str()));
+                    if is_report(p) && s.unread.len() == before && before > 0 {
+                        // Not by a name we know: take it to be the oldest.
+                        s.unread.remove(0);
+                    }
+                }
                 if s.title.is_empty() {
-                    if let Some(p) = ev.get("prompt").and_then(Value::as_str) {
+                    if let Some(p) = ev.get("prompt").and_then(Value::as_str).filter(|p| !is_report(p)) {
                         s.title = clean_title(p, 24);
                     }
                 }
@@ -398,6 +425,11 @@ impl World {
                 s.kicks = (s.kicks + 1).min(8);
             }
             "PostToolUse" | "PermissionDenied" | "PostToolBatch" | "ElicitationResult" => {
+                // One it waited for reports through the tool call instead.
+                if name == "PostToolUse" && agent.is_none() && !s.unread.is_empty() && matches!(ev.get("tool_name").and_then(Value::as_str), Some("Agent" | "Task")) {
+                    let report = ev.get("tool_response").map(Value::to_string).unwrap_or_default();
+                    s.unread.retain(|id| !report.contains(id.as_str()));
+                }
                 if resumes {
                     set(s, Status::Working);
                 }
@@ -471,6 +503,7 @@ impl World {
                     Some(i) => {
                         let gone = s.subagent_ids.remove(i);
                         s.subagent_seen.remove(&gone);
+                        s.unread.push(gone);
                         s.settle(now);
                     }
                     None if id.is_none() && !s.subagent_ids.is_empty() => {
@@ -507,6 +540,7 @@ impl World {
         }
         let (before, was_compacting) = (s.status, s.compacting.take().is_some());
         if matches!(before, Status::Working | Status::NeedsYou) {
+            s.unread.clear();
             s.end_turn(now);
             if s.status == Status::Done {
                 s.status = Status::Idle;
@@ -546,6 +580,7 @@ impl World {
             }
             if s.done_at.is_some_and(|t| now >= t) {
                 s.done_at = None;
+                s.unread.clear();
                 if s.status == Status::Working {
                     s.status = Status::Done;
                     s.since = now;
@@ -667,20 +702,103 @@ mod tests {
         is(&w, Status::Working);
         // One finishes and Claude picks up, then ends its turn again.
         w.apply(&ev("SubagentStop", json!({"agent_id": "x"})), at(32_000));
-        w.apply(&ev("UserPromptSubmit", json!({})), at(32_100));
+        w.apply(&ev("UserPromptSubmit", json!({"prompt": "<task-notification>x"})), at(32_100));
         w.apply(&ev("Stop", json!({})), at(33_000));
         is(&w, Status::Working);
         // The last one finishes. Claude picks up 1.6 s later: no green flash.
         w.apply(&ev("SubagentStop", json!({"agent_id": "y"})), at(34_700));
         w.tick(at(36_200));
         is(&w, Status::Working);
-        w.apply(&ev("UserPromptSubmit", json!({})), at(36_300));
+        w.apply(&ev("UserPromptSubmit", json!({"prompt": "<task-notification>y"})), at(36_300));
         w.tick(at(40_000));
         is(&w, Status::Working);
         assert!(w.get("s1").unwrap().fanfare.is_none());
         w.apply(&ev("Stop", json!({})), at(41_000));
         is(&w, Status::Done);
         assert_eq!(w.get("s1").unwrap().fanfare, Some(Fanfare::LongFinished));
+    }
+
+    /// Recorded from a real session: the second subagent finished while Claude
+    /// was still writing about the first. It stopped, then started again to
+    /// read the second report. That used to show as done, with a victory lap.
+    #[test]
+    fn not_done_with_a_report_still_to_read() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let report = |id: &str| ev("UserPromptSubmit", json!({"prompt": format!("<task-notification>\n<task-id>{id}</task-id>")}));
+        let (x, y) = ("a0565f216fc922044", "a1c7836699fd59bbf");
+        // The second one finishes before or after Claude starts on the first.
+        for (second_at, read_at) in [(21_000, 20_100), (20_050, 20_100)] {
+            for named in [true, false] {
+                let mut w = World { long: Duration::from_secs(1), ..World::default() };
+                let is = |w: &World, st| assert_eq!(w.get("s1").unwrap().status, st, "{second_at} {named}");
+                w.apply(&ev("UserPromptSubmit", json!({"prompt": "go"})), t0);
+                for id in [x, y] {
+                    w.apply(&ev("SubagentStart", json!({"agent_id": id})), t0);
+                }
+                w.apply(&ev("Stop", json!({})), at(1_000));
+                let mut events = vec![
+                    (20_000, ev("SubagentStop", json!({"agent_id": x}))),
+                    (second_at, ev("SubagentStop", json!({"agent_id": y}))),
+                    (read_at, report(if named { x } else { "other" })),
+                ];
+                events.sort_by_key(|e| e.0);
+                for (ms, e) in &events {
+                    w.apply(e, at(*ms));
+                }
+                w.apply(&ev("Stop", json!({})), at(23_000));
+                w.tick(at(26_000));
+                is(&w, Status::Working);
+                assert_eq!(w.get("s1").unwrap().fanfare, None, "no show yet");
+                w.apply(&report(if named { y } else { "other" }), at(26_100));
+                w.tick(at(40_000));
+                is(&w, Status::Working);
+                // Nothing left to read now, so this time there is no wait.
+                w.apply(&ev("Stop", json!({})), at(41_000));
+                is(&w, Status::Done);
+                assert_eq!(w.get("s1").unwrap().fanfare, Some(Fanfare::LongFinished));
+                assert_eq!(w.get("s1").unwrap().title, "GO");
+            }
+        }
+        // Both read at once.
+        let mut w = World::default();
+        for id in [x, y] {
+            w.apply(&ev("SubagentStart", json!({"agent_id": id})), t0);
+            w.apply(&ev("SubagentStop", json!({"agent_id": id})), t0);
+        }
+        w.apply(&ev("UserPromptSubmit", json!({"prompt": format!("<task-notification>{x}\n<task-notification>{y}")})), t0);
+        w.apply(&ev("Stop", json!({})), t0);
+        assert_eq!(w.get("s1").unwrap().status, Status::Done);
+        assert_eq!(w.get("s1").unwrap().title, "", "a report is not a title");
+    }
+
+    #[test]
+    fn a_report_that_was_read_or_never_will_be_does_not_hold_things_up() {
+        let t0 = Instant::now();
+        let start = || {
+            let mut w = World::default();
+            w.apply(&ev("UserPromptSubmit", json!({})), t0);
+            w.apply(&ev("SubagentStart", json!({"agent_id": "agent-x"})), t0);
+            w.apply(&ev("SubagentStop", json!({"agent_id": "agent-x"})), t0);
+            w
+        };
+        let status = |w: &World| w.get("s1").unwrap().status;
+        // One Claude waited for: the report came back through the tool call.
+        let mut w = start();
+        w.apply(&ev("PostToolUse", json!({"tool_name": "Agent", "tool_response": {"agentId": "agent-x"}})), t0);
+        w.apply(&ev("Stop", json!({})), t0);
+        assert_eq!(status(&w), Status::Done);
+        // Claude never picks it up.
+        let mut w = start();
+        w.apply(&ev("Stop", json!({})), t0);
+        assert_eq!(status(&w), Status::Working);
+        w.tick(t0 + SETTLE);
+        assert_eq!(status(&w), Status::Done);
+        // You stopped it, so there is nothing to wait for.
+        let mut w = start();
+        assert!(w.interrupted("s1", SystemTime::now() + Duration::from_secs(1), t0));
+        w.tick(t0 + SETTLE * 2);
+        assert_eq!((status(&w), w.get("s1").unwrap().fanfare), (Status::Idle, None));
     }
 
     #[test]
@@ -846,6 +964,8 @@ mod tests {
         is(&w, Status::Working);
         w.apply(&ev("SubagentStop", json!({"agent_id": "a"})), t0);
         w.apply(&ev("SubagentStop", json!({"agent_id": "b"})), t0);
+        // Claude reads their reports.
+        w.apply(&ev("UserPromptSubmit", json!({"prompt": "<task-notification>a\n<task-notification>b"})), t0);
         w.apply(&ev("Stop", json!({})), t0);
         // A late event from a finished subagent is not new work.
         w.apply(&ev("PreToolUse", json!({"agent_id": "b"})), t0);

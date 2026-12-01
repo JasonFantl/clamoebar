@@ -14,6 +14,56 @@ It runs on Linux. It is built for and tested on GNOME (Wayland, through
 Xwayland), and has an untested backend for compositors with wlr-layer-shell.
 It is a personal project, not made by or affiliated with Anthropic.
 
+## See it
+
+Real Claude Code sessions in real terminals on a GNOME desktop, at three times
+normal speed. Watch the top bar.
+
+![Three sessions opening, working, asking, finishing and closing](demo/overview.gif)
+
+The same recording at normal speed, one thing at a time:
+
+**Opening sessions.** Each one gets a blob, in its project's color. With
+nothing finished yet, it has no outline. Here one crosses under the clock on a
+zipline.
+
+![Opening two sessions](demo/open.gif)
+
+**Working, then needing you.** Light waves while the blue one works, then a
+blinking green outline while it waits for permission. Once it has an answer it
+finishes, turns steady green, and pops out of the bar for a moment.
+
+![A permission prompt](demo/needs-you.gif)
+
+**Subagents.** Two small blobs bud off the orange one and move on their own. It
+keeps working until they are done and Claude has read their reports.
+
+![Two subagents](demo/subagents.gif)
+
+**A long task finishes.** The orange one takes over the screen and knocks on the
+glass. A little later, the pink one flies past with a banner.
+
+![Big shows for long tasks](demo/finish.gif)
+
+**Esc, then `/compact`.** Stopping the pink one clears its waves in about a
+second, and it does not turn green, as nothing finished. Then it is squeezed
+between two plates while it compacts.
+
+![Interrupting and compacting](demo/esc-compact.gif)
+
+**Closing sessions.** The blobs evaporate.
+
+![Closing the sessions](demo/close.gif)
+
+How it was recorded: in a separate 960x600 GNOME session, with a script opening
+the terminals and typing. Claude's replies and everything the blobs do are
+real. Long tasks counted from 20 seconds instead of 120 (`CRITTERS_LONG=20`),
+group activities were more frequent (`CRITTERS_SOCIAL=25`), and the folder
+names were picked to give different colors. The subscription name and session
+ids were blanked out. The orange dot in the bar is GNOME's recording light.
+
+The rest of the pictures below are drawn by critters itself, without a desktop.
+
 Full size, one session's life: working, two subagents, done.
 
 ![stage](critters-stage.gif)
@@ -347,6 +397,7 @@ compacting.
 - Clicking a terminal session raises a VS Code window that has that folder
   open, if there is one. It cannot raise a terminal window. It never resumes
   the session in VS Code, which would run it twice.
+- Projects get their color from their path, so two can look alike.
 - Interrupting Claude sends no hook, so critters looks for it in the
   transcript (see Privacy). Tried with real terminal sessions: while writing,
   during a command, and on a question. Each took about a second. It depends on
@@ -358,8 +409,10 @@ compacting.
 - MCP forms and links, and the Enter after a usage limit, follow the hooks
   documentation. They have tests but have not been tried for real.
 - `Stop` fires when the main agent's turn ends, even with background subagents
-  still running. The blob stays "working" until they finish, plus 3 seconds in
-  case Claude picks up again. If a subagent goes away without a
+  still running, and Claude reads their reports afterwards, often one at a
+  time. The blob stays "working" until they have finished and been read, or
+  for 6 seconds if Claude does not pick a report up. Six real sessions with
+  two subagents each showed "done" exactly once. If a subagent goes away without a
   `SubagentStop`, the blob can stay on
   "working" until that subagent has been silent for 15 minutes.
 - Approving a permission prompt sends no event. A blob keeps its outline
