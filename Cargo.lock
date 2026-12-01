@@ -76,6 +76,10 @@ dependencies = [
  "serde_json",
  "smithay-client-toolkit",
  "tiny_http",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-scanner",
  "x11rb",
 ]
 

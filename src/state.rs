@@ -88,7 +88,7 @@ pub struct Session {
     /// Finished something you may not have looked at yet, even if it has
     /// fallen asleep since.
     pub finished: bool,
-    /// Where it runs: "cli", "claude-vscode", or empty if unknown.
+    /// Where it runs: "cli", "claude-vscode", "claude-desktop", or empty if unknown.
     pub host: String,
     /// Who is blocked on you while in NeedsYou: a subagent's id, or None for
     /// the main thread.

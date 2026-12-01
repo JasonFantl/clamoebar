@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The parts of COSMIC's window protocols that critters uses, shortened from
+     cosmic-toplevel-info-unstable-v1.xml and
+     cosmic-toplevel-management-unstable-v1.xml. The order of requests and
+     events is their number on the wire, so only the ends are cut off. That
+     makes it wrong to bind more than the versions given here. Workspaces
+     are left empty: COSMIC only sends them to programs that ask for them. -->
+<protocol name="cosmic_toplevel">
+  <copyright>
+    Copyright © 2018 Ilia Bozhinov
+    Copyright © 2020 Isaac Freund
+    Copyright © 2022 wb9688
+    Copyright © 2024 Victoria Brekenfeld
+
+    Permission to use, copy, modify, distribute, and sell this
+    software and its documentation for any purpose is hereby granted
+    without fee, provided that the above copyright notice appear in
+    all copies and that both that copyright notice and this permission
+    notice appear in supporting documentation, and that the name of
+    the copyright holders not be used in advertising or publicity
+    pertaining to distribution of the software without specific,
+    written prior permission.  The copyright holders make no
+    representations about the suitability of this software for any
+    purpose.  It is provided "as is" without express or implied
+    warranty.
+
+    THE COPYRIGHT HOLDERS DISCLAIM ALL WARRANTIES WITH REGARD TO THIS
+    SOFTWARE, INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+    FITNESS, IN NO EVENT SHALL THE COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    SPECIAL, INDIRECT OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+    WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN
+    AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+    ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
+    THIS SOFTWARE.
+  </copyright>
+
+  <interface name="zcosmic_toplevel_info_v1" version="2">
+    <event name="toplevel">
+      <arg name="toplevel" type="new_id" interface="zcosmic_toplevel_handle_v1"/>
+    </event>
+    <request name="stop"/>
+    <event name="finished"/>
+    <request name="get_cosmic_toplevel" since="2">
+      <arg name="cosmic_toplevel" type="new_id" interface="zcosmic_toplevel_handle_v1"/>
+      <arg name="foreign_toplevel" type="object" interface="ext_foreign_toplevel_handle_v1"/>
+    </request>
+    <event name="done" since="2"/>
+  </interface>
+
+  <interface name="zcosmic_toplevel_handle_v1" version="2">
+    <request name="destroy" type="destructor"/>
+    <event name="closed"/>
+    <event name="done"/>
+    <event name="title">
+      <arg name="title" type="string"/>
+    </event>
+    <event name="app_id">
+      <arg name="app_id" type="string"/>
+    </event>
+    <event name="output_enter">
+      <arg name="output" type="object" interface="wl_output"/>
+    </event>
+    <event name="output_leave">
+      <arg name="output" type="object" interface="wl_output"/>
+    </event>
+    <event name="workspace_enter">
+      <arg name="workspace" type="object" interface="zcosmic_workspace_handle_v1"/>
+    </event>
+    <event name="workspace_leave">
+      <arg name="workspace" type="object" interface="zcosmic_workspace_handle_v1"/>
+    </event>
+    <event name="state">
+      <arg name="state" type="array"/>
+    </event>
+    <event name="geometry" since="2">
+      <arg name="output" type="object" interface="wl_output"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+  </interface>
+
+  <interface name="zcosmic_workspace_handle_v1" version="1">
+  </interface>
+
+  <interface name="zcosmic_toplevel_manager_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <event name="capabilities">
+      <arg name="capabilities" type="array"/>
+    </event>
+    <request name="close">
+      <arg name="toplevel" type="object" interface="zcosmic_toplevel_handle_v1"/>
+    </request>
+    <request name="activate">
+      <arg name="toplevel" type="object" interface="zcosmic_toplevel_handle_v1"/>
+      <arg name="seat" type="object" interface="wl_seat"/>
+    </request>
+  </interface>
+</protocol>

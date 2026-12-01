@@ -33,6 +33,7 @@
 mod activities;
 mod breach;
 mod blob;
+mod cosmic;
 mod font;
 mod more;
 mod scene;
@@ -84,8 +85,9 @@ use std::time::{Duration, Instant};
 
 const BTN_LEFT: u32 = 0x110;
 const DEFAULT_OPEN: &str = r#"
-# From a terminal: never resume the same session a second time in VS Code.
-case "$CRITTERS_HOST" in cli|sdk-*) exit 0;; esac
+# From a terminal or the desktop app: never resume the same session a second
+# time in VS Code. On COSMIC, cosmic.rs brings up its window instead.
+case "$CRITTERS_HOST" in cli|sdk-*|claude-desktop*) exit 0;; esac
 if [ "$CRITTERS_RAISED" != 1 ]; then
   [ -n "$1" ] && command -v code >/dev/null && code "$1" >/dev/null 2>&1
 fi
@@ -313,7 +315,7 @@ fn serve(server: tiny_http::Server, send: impl Fn(Value)) {
             let mut body = String::new();
             let _ = req.as_reader().take(MAX_EVENT).read_to_string(&mut body);
             if let Ok(mut v) = serde_json::from_str::<Value>(&body) {
-                // Where the session runs ("cli", "claude-vscode"), from the hook's environment.
+                // Where the session runs ("cli", "claude-vscode", "claude-desktop"), from the hook's environment.
                 let host = req.headers().iter().find(|h| h.field.equiv("X-Critters-Host"));
                 if let (Some(h), Some(o)) = (host, v.as_object_mut()) {
                     o.insert("critters_host".into(), json!(h.value.as_str()));
@@ -495,7 +497,20 @@ impl App {
     }
 
     fn open(&mut self, id: String, token: Option<String>) {
-        if let Some(s) = self.world.get(&id) {
+        let Some(s) = self.world.get(&id) else { return };
+        // Your own click command always wins.
+        if self.open_cmd == DEFAULT_OPEN && matches!(s.host.as_str(), "cli" | "claude-desktop") {
+            let (host, transcript) = (s.host.clone(), s.transcript.clone());
+            // Off-thread, as it reads a file and waits for the compositor.
+            std::thread::spawn(move || {
+                let Some(target) = cosmic::Target::of(&host, &transcript) else { return };
+                match cosmic::focus(&target) {
+                    Ok(true) => {}
+                    Ok(false) => eprintln!("critters: not clear which window that session is in"),
+                    Err(e) => eprintln!("critters: cannot bring up its window: {e}"),
+                }
+            });
+        } else {
             spawn_open(&self.open_cmd, s, false, token);
         }
     }

@@ -17,8 +17,9 @@ done.
 | flat with a red edge | stopped by an API error |
 
 Small blobs are subagents. Each project gets its own color. Hover over a blob
-for details. Click it to open its session in VS Code; for a terminal session,
-that only raises a VS Code window that has the project open.
+for details. Click it to open its session in VS Code. For a terminal or desktop
+app session, on COSMIC it brings up the terminal window or the app, if it can
+tell which. On GNOME it only raises a VS Code window that has the project open.
 
 Eight at once:
 
@@ -48,9 +49,10 @@ There are 143:
 
 ## Install
 
-For Linux with GNOME. It also has an untested mode for other Wayland desktops
-that support layer-shell. Needs Python 3 and curl, but not root. The download
-is self-contained, for x86_64 and ARM64.
+For Linux with GNOME or COSMIC (newer, and less tested). It should also run on
+other Wayland desktops that support layer-shell, but that is untested. Needs
+Python 3 and curl, but not root. The download is self-contained, for x86_64 and
+ARM64.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/JasonFantl/critters/main/install.sh | bash
@@ -78,7 +80,9 @@ Everything stays on your computer. Claude Code's hooks send events, including
 prompts and tool input, to critters on 127.0.0.1. It also checks new lines in
 the transcripts of busy sessions, to notice when you press Esc. On GNOME, it
 uses accessibility information to find the clock and icons, without reading
-their text. It saves nothing.
+their text. On COSMIC, clicking a terminal or desktop app session reads the
+titles of your open windows, and for a terminal also its session's title from
+the transcript. It saves nothing.
 
 Not made by or affiliated with Anthropic.
 

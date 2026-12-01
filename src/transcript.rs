@@ -100,6 +100,35 @@ impl Watcher {
     }
 }
 
+/// The session's title: yours if you renamed it, or else Claude's. It is
+/// written again every so often, so the end of the file is enough.
+pub fn title(path: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    // As in `read`.
+    if !meta.is_file() || !path.ends_with(".jsonl") {
+        return None;
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(meta.len().saturating_sub(MOST))).ok()?;
+    let mut end = vec![];
+    file.take(MOST).read_to_end(&mut end).ok()?;
+    let (mut custom, mut ai) = (None, None);
+    for line in end.split(|b| *b == b'\n') {
+        // The type comes first. A title quoted in a message does not count.
+        let (key, to) = if line.starts_with(br#"{"type":"custom-title""#) {
+            ("customTitle", &mut custom)
+        } else if line.starts_with(br#"{"type":"ai-title""#) {
+            ("aiTitle", &mut ai)
+        } else {
+            continue;
+        };
+        if let Some(t) = serde_json::from_slice::<Value>(line).ok().and_then(|v| v[key].as_str().map(str::to_string)) {
+            *to = Some(t).filter(|t| !t.trim().is_empty());
+        }
+    }
+    custom.or(ai)
+}
+
 fn parse(line: &[u8]) -> Option<Line> {
     // Most lines are something else, and some are huge. Skip those cheaply.
     if !line.windows(13).any(|w| w == br#""type":"user""#) {
@@ -248,6 +277,30 @@ mod tests {
         assert_eq!(poll(&mut w), Status::Working);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(poll(&mut w), Status::Working, "a missing file is fine");
+    }
+
+    #[test]
+    fn titles_come_from_the_end_and_yours_wins() {
+        let path = std::env::temp_dir().join(format!("critters-title-{}.jsonl", std::process::id()));
+        let p = path.to_str().unwrap();
+        let mut text = String::new();
+        let mut check = |add: &str, want: Option<&str>| {
+            text += add;
+            text += "\n";
+            std::fs::write(&path, &text).unwrap();
+            assert_eq!(title(p).as_deref(), want, "after {add}");
+        };
+        check(r#"{"type":"user","message":{"content":"{\"type\":\"ai-title\",\"aiTitle\":\"No\"}"}}"#, None);
+        check(r#"{"type":"ai-title","aiTitle":"First","sessionId":"a"}"#, Some("First"));
+        check(r#"{"type":"ai-title","aiTitle":"Second","sessionId":"a"}"#, Some("Second"));
+        check(r#"{"type":"custom-title","customTitle":"Mine","sessionId":"a"}"#, Some("Mine"));
+        check(r#"{"type":"ai-title","aiTitle":"Third","sessionId":"a"}"#, Some("Mine"));
+        check(r#"{"type":"custom-title","customTitle":"","sessionId":"a"}"#, Some("Third"));
+        check(r#"{"type":"ai-title","aiTi"#, Some("Third"));
+        std::fs::remove_file(&path).unwrap();
+        for path in ["/dev/zero", "/etc/passwd", "/tmp", "", "/nope.jsonl"] {
+            assert_eq!(title(path), None, "{path}");
+        }
     }
 
     #[test]
