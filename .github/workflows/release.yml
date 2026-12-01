@@ -26,16 +26,16 @@ jobs:
       - run: cargo build --release --locked --target "$ARCH-unknown-linux-musl"
       - name: Package
         run: |
-          mkdir critters-package
-          mkdir critters-package/critters
-          cp "target/$ARCH-unknown-linux-musl/release/critters" install-hooks.py critters.desktop LICENSE critters-package/critters/
-          name="critters-$ARCH-linux.tar.gz"
-          tar -C critters-package --owner=0 --group=0 --numeric-owner -czf "$name" critters
+          mkdir clamoebar-package
+          mkdir clamoebar-package/clamoebar
+          cp "target/$ARCH-unknown-linux-musl/release/clamoebar" install-hooks.py clamoebar.desktop LICENSE clamoebar-package/clamoebar/
+          name="clamoebar-$ARCH-linux.tar.gz"
+          tar -C clamoebar-package --owner=0 --group=0 --numeric-owner -czf "$name" clamoebar
           sha256sum "$name" > "$name.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: critters-${{ matrix.arch }}
-          path: critters-*.tar.gz*
+          name: clamoebar-${{ matrix.arch }}
+          path: clamoebar-*.tar.gz*
           if-no-files-found: error
   release:
     needs: build
@@ -48,4 +48,4 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-      - run: gh release create "$GITHUB_REF_NAME" critters-*.tar.gz* --repo "$GITHUB_REPOSITORY" --title "critters $GITHUB_REF_NAME" --generate-notes
+      - run: gh release create "$GITHUB_REF_NAME" clamoebar-*.tar.gz* --repo "$GITHUB_REPOSITORY" --title "clamoebar $GITHUB_REF_NAME" --generate-notes

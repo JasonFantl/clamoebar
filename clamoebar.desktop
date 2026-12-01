@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=clamoebar
+Comment=One blob per Claude Code session, living in the top bar
+Exec=clamoebar
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- The parts of COSMIC's window protocols that critters uses, shortened from
+<!-- The parts of COSMIC's window protocols that clamoebar uses, shortened from
      cosmic-toplevel-info-unstable-v1.xml and
      cosmic-toplevel-management-unstable-v1.xml. The order of requests and
      events is their number on the wire, so only the ends are cut off. That

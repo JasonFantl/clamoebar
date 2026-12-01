@@ -1,10 +1,10 @@
 [package]
-name = "critters"
-version = "0.1.0"
+name = "clamoebar"
+version = "0.2.0"
 edition = "2024"
 description = "Pixel blobs in your top bar that show what each Claude Code session is doing"
 license = "MIT"
-repository = "https://github.com/JasonFantl/critters"
+repository = "https://github.com/JasonFantl/clamoebar"
 
 [dependencies]
 serde_json = "1.0.154"

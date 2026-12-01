@@ -4,7 +4,7 @@
 //! title, which Claude Code sets to the session's title.
 //!
 //! Each click makes its own short connection. Watching the windows all the
-//! time would wake critters whenever any title changes, and Claude Code's
+//! time would wake clamoebar whenever any title changes, and Claude Code's
 //! titles change constantly.
 
 use smithay_client_toolkit::reexports::client::{
@@ -251,12 +251,12 @@ mod tests {
     }
 
     /// On a real COSMIC desktop, without bringing anything up. Set
-    /// CRITTERS_LIVE to "host transcript" lines, then
+    /// CLAMOEBAR_LIVE to "host transcript" lines, then
     /// `cargo test live -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn live() {
-        for line in std::env::var("CRITTERS_LIVE").unwrap().lines() {
+        for line in std::env::var("CLAMOEBAR_LIVE").unwrap().lines() {
             let (host, transcript) = line.split_once(' ').unwrap();
             let found = Target::of(host, transcript).map(|t| (find(&t, false).unwrap(), t));
             println!("{host}: {found:?}");

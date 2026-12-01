@@ -232,7 +232,7 @@ mod tests {
     /// The whole thing, with a real file that grows a bit at a time.
     #[test]
     fn interruptions_are_picked_up_from_a_growing_file() {
-        let path = std::env::temp_dir().join(format!("critters-test-{}.jsonl", std::process::id()));
+        let path = std::env::temp_dir().join(format!("clamoebar-test-{}.jsonl", std::process::id()));
         let p = path.to_str().unwrap().to_string();
         let mut file = std::fs::File::create(&path).unwrap();
         let mut add = |s: &str| file.write_all(s.as_bytes()).unwrap();
@@ -281,7 +281,7 @@ mod tests {
 
     #[test]
     fn titles_come_from_the_end_and_yours_wins() {
-        let path = std::env::temp_dir().join(format!("critters-title-{}.jsonl", std::process::id()));
+        let path = std::env::temp_dir().join(format!("clamoebar-title-{}.jsonl", std::process::id()));
         let p = path.to_str().unwrap();
         let mut text = String::new();
         let mut check = |add: &str, want: Option<&str>| {

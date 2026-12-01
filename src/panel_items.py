@@ -1,6 +1,6 @@
 """Print where the things in GNOME's top bar are, whenever that changes.
 
-Run by critters. Reads positions and roles from the accessibility tree, never
+Run by clamoebar. Reads positions and roles from the accessibility tree, never
 any text. One line per change: "from-to,from-to,..." in pixels, left to right.
 """
 import os
@@ -68,7 +68,7 @@ Atspi.init()
 last = None
 shell = None
 parent = os.getppid()
-# Stop when critters does.
+# Stop when clamoebar does.
 while os.getppid() == parent:
     try:
         shell = shell or find_shell()

@@ -236,7 +236,7 @@ struct Sig {
     empty_slot: Option<i32>,
 }
 
-pub struct Critter {
+pub struct Amoeba {
     pub id: String,
     /// Where it stands. Activities and trips move it relative to this.
     x: f32,
@@ -365,7 +365,7 @@ pub enum Pace {
 }
 
 pub struct Scene {
-    pub critters: Vec<Critter>,
+    pub amoebas: Vec<Amoeba>,
     pub w: i32,
     pub h: i32,
     pub cfg: Config,
@@ -436,7 +436,7 @@ fn colors(s: &Session) -> (u32, u32, u32, f32) {
 impl Scene {
     pub fn new(cfg: Config) -> Self {
         let group_in = cfg.social * 0.5;
-        Scene { critters: vec![], w: 0, h: 0, cfg, hovered: None, pointer: None, group: None, group_in, group_n: 0, last_group: None, recent: vec![], items: vec![], only_show: None }
+        Scene { amoebas: vec![], w: 0, h: 0, cfg, hovered: None, pointer: None, group: None, group_in, group_n: 0, last_group: None, recent: vec![], items: vec![], only_show: None }
     }
 
     fn bar_ground(&self) -> f32 {
@@ -469,14 +469,14 @@ impl Scene {
     /// Goes up to its edge first, then across.
     fn cross(&mut self, i: usize, dir: f32) -> bool {
         let rest = REST * self.cfg.r_bar;
-        let x = self.critters[i].x;
+        let x = self.amoebas[i].x;
         let zones = self.zones();
         let Some(k) = zones.iter().position(|z| x >= z.0 && x <= z.1) else { return false };
         let next = if dir > 0.0 { k + 1 } else { k.wrapping_sub(1) };
         let Some(&there) = zones.get(next) else { return false };
         let here = zones[k];
         let (near, far) = if dir > 0.0 { (here.1, there.0) } else { (here.0, there.1) };
-        let taken = self.taken(&[&self.critters[i].id]);
+        let taken = self.taken(&[&self.amoebas[i].id]);
         let from = space::nearest(&space::spots(&[here], &taken, rest, rest), near);
         let to = space::nearest(&space::spots(&[there], &taken, rest, rest), far);
         let (Some(from), Some(to)) = (from, to) else { return false };
@@ -485,17 +485,17 @@ impl Scene {
         let slack = rest + self.cfg.r_bar;
         if (from - near).abs() > slack || (to - far).abs() > slack {
             let off = self.roll(i) < 0.1 && self.go(i, to, false);
-            self.critters[i].move_along = off;
+            self.amoebas[i].move_along = off;
             return off;
         }
         if (x - from).abs() < self.cfg.r_bar {
             let off = self.go(i, to, false);
-            self.critters[i].move_along = off;
+            self.amoebas[i].move_along = off;
             return off;
         }
         let off = self.go(i, from, false);
         if off {
-            self.critters[i].crossing = Some(dir);
+            self.amoebas[i].crossing = Some(dir);
         }
         off
     }
@@ -503,7 +503,7 @@ impl Scene {
     /// Set off for somewhere, with nobody waiting. If that is past something
     /// like the clock, go to its edge first, so getting past it can be seen.
     fn amble(&mut self, i: usize, to: f32) -> bool {
-        let x = self.critters[i].x;
+        let x = self.amoebas[i].x;
         let zones = self.zones();
         let zone = |x: f32| zones.iter().position(|z| x >= z.0 - 0.5 && x <= z.1 + 0.5);
         if zone(x) != zone(to) {
@@ -517,7 +517,7 @@ impl Scene {
     /// unless these are its members.
     fn taken(&self, but: &[&str]) -> Vec<Span> {
         let mut v: Vec<Span> =
-            self.critters.iter().filter(|c| !but.contains(&c.id.as_str())).flat_map(|c| std::iter::once(c.claim).chain(c.landing)).collect();
+            self.amoebas.iter().filter(|c| !but.contains(&c.id.as_str())).flat_map(|c| std::iter::once(c.claim).chain(c.landing)).collect();
         if let Some(g) = &self.group {
             if !but.iter().any(|id| g.members.iter().any(|m| m == id)) {
                 v.push(g.span);
@@ -542,7 +542,7 @@ impl Scene {
 
     /// The free stretch of bar around a blob.
     fn room(&self, i: usize) -> Span {
-        let c = &self.critters[i];
+        let c = &self.amoebas[i];
         let rest = REST * self.cfg.r_bar;
         let Some(&(mut lo, mut hi)) = self.zones().iter().find(|z| c.x >= z.0 && c.x <= z.1) else {
             return (c.x - rest, c.x + rest);
@@ -574,7 +574,7 @@ impl Scene {
     }
 
     fn roll(&mut self, i: usize) -> f32 {
-        let c = &mut self.critters[i];
+        let c = &mut self.amoebas[i];
         c.picks = (c.picks + 1) % 10_000;
         hash01(c.seed * 13.1 + c.picks as f32 * 7.77)
     }
@@ -585,13 +585,13 @@ impl Scene {
         let unit = self.cfg.r_bar;
         let rest = REST * unit;
         let (x, last, with_kids) = {
-            let c = &self.critters[i];
+            let c = &self.amoebas[i];
             (c.x, c.last_trips.clone(), c.den.is_some())
         };
         let radii = (to - x).abs() / unit;
         let target = (to - rest, to + rest);
         let path = hull((x - rest, x + rest), target);
-        let taken = self.taken(&[&self.critters[i].id]);
+        let taken = self.taken(&[&self.amoebas[i].id]);
         let nobody = !taken.iter().any(|t| overlaps(*t, path));
         let clear = nobody && self.zones().iter().any(|z| path.0 >= z.0 - 0.5 && path.1 <= z.1 + 0.5);
         if taken.iter().any(|t| overlaps(*t, target)) {
@@ -621,7 +621,7 @@ impl Scene {
             return false;
         }
         let kind = ways[(self.roll(i) * ways.len() as f32) as usize % ways.len()];
-        let c = &mut self.critters[i];
+        let c = &mut self.amoebas[i];
         if !stroll {
             c.last_trips.push(kind);
             if c.last_trips.len() > 3 {
@@ -640,7 +640,7 @@ impl Scene {
 
     /// Free to start something: not in the middle of a trip or a show, in a
     /// state that does things, and with nothing about to happen to it.
-    fn idle(c: &Critter, s: &Session) -> bool {
+    fn idle(c: &Amoeba, s: &Session) -> bool {
         c.trip.is_none() && c.show.is_none() && s.fanfare.is_none() && Self::up_for_things(s)
     }
 
@@ -667,7 +667,7 @@ impl Scene {
         if let Some(mut g) = self.group.take() {
             // Can they all still take part? Being on the way there is fine.
             let ok = |id: &String| {
-                let (Some(c), Some(s)) = (self.critters.iter().find(|c| c.id == *id), world.get(id)) else { return false };
+                let (Some(c), Some(s)) = (self.amoebas.iter().find(|c| c.id == *id), world.get(id)) else { return false };
                 let busy_elsewhere = c.show.is_some() || s.fanfare.is_some() || c.den.is_some() || !s.subagent_ids.is_empty();
                 !busy_elsewhere && Self::up_for_things(s)
             };
@@ -680,7 +680,7 @@ impl Scene {
                     *wait += dt;
                     over |= *wait > GATHER_S;
                     let here = |(id, home): (&String, &f32)| {
-                        self.critters.iter().any(|c| c.id == *id && c.trip.is_none() && c.act.is_none() && c.blend_t >= BLEND_S && (c.x - home).abs() < 0.5)
+                        self.amoebas.iter().any(|c| c.id == *id && c.trip.is_none() && c.act.is_none() && c.blend_t >= BLEND_S && (c.x - home).abs() < 0.5)
                     };
                     if g.members.iter().zip(&g.homes).all(here) {
                         g.gathering = None;
@@ -694,7 +694,7 @@ impl Scene {
             if over {
                 self.group_n += 1;
                 self.group_in = if lost { 2.0 } else { self.cfg.social * (0.6 + 0.8 * hash01(self.group_n as f32 * 1.37)) };
-                for c in self.critters.iter_mut().filter(|c| g.members.contains(&c.id)) {
+                for c in self.amoebas.iter_mut().filter(|c| g.members.contains(&c.id)) {
                     c.idle_left = 1.0;
                 }
                 if g.gathering.is_none() && g.t < g.kind.duration() {
@@ -714,7 +714,7 @@ impl Scene {
         self.group_in = 2.0;
         // Nobody has to drop what they are doing, unless it is nearly over.
         let mut free: Vec<(f32, String)> = self
-            .critters
+            .amoebas
             .iter()
             .filter(|c| {
                 let nearly = c.act.as_ref().is_none_or(|a| a.act.duration() - a.t < 4.0);
@@ -768,13 +768,13 @@ impl Scene {
 
     /// Decide what one blob does next, and claim the room for it.
     fn plan(&mut self, i: usize, world: &World, dt: f32) {
-        let Some(s) = world.get(&self.critters[i].id) else { return };
+        let Some(s) = world.get(&self.amoebas[i].id) else { return };
         let unit = self.cfg.r_bar;
         let rest = REST * unit;
 
         // Subagents stay around where the first one budded.
         {
-            let c = &mut self.critters[i];
+            let c = &mut self.amoebas[i];
             if c.kids.is_empty() && s.subagent_ids.is_empty() {
                 c.den = None;
             } else if c.den.is_none() && c.trip.is_none() {
@@ -786,7 +786,7 @@ impl Scene {
         // Claim what it is using, and no more. Never let go mid-blend.
         let room = self.room(i);
         {
-            let c = &mut self.critters[i];
+            let c = &mut self.amoebas[i];
             let mut need = (c.x - rest, c.x + rest);
             if let Some(a) = &c.act {
                 need = hull(need, a.span);
@@ -815,8 +815,8 @@ impl Scene {
             Status::NeedsYou => (Mood::Impatient, 0.4),
             _ => (Mood::Relaxed, 0.4),
         };
-        if !Self::idle(&self.critters[i], s) {
-            let c = &mut self.critters[i];
+        if !Self::idle(&self.amoebas[i], s) {
+            let c = &mut self.amoebas[i];
             if c.trip.is_none() {
                 c.act = None;
                 c.then = None;
@@ -826,9 +826,9 @@ impl Scene {
         }
 
         // Finish what it is doing first.
-        let r = hash01(self.critters[i].seed * 5.1 + self.critters[i].picks as f32 * 2.3);
+        let r = hash01(self.amoebas[i].seed * 5.1 + self.amoebas[i].picks as f32 * 2.3);
         {
-            let c = &mut self.critters[i];
+            let c = &mut self.amoebas[i];
             if let Some(a) = &mut c.act {
                 a.t += dt;
                 if a.t < a.act.duration() {
@@ -850,13 +850,13 @@ impl Scene {
 
         // Off to meet the others, or already there and waiting.
         let meet = self.group.as_ref().and_then(|g| {
-            let k = g.members.iter().position(|id| *id == self.critters[i].id)?;
+            let k = g.members.iter().position(|id| *id == self.amoebas[i].id)?;
             Some(g.homes[k])
         });
         if let Some(home) = meet {
-            self.critters[i].crossing = None;
-            self.critters[i].then = None;
-            if (self.critters[i].x - home).abs() >= 0.5 {
+            self.amoebas[i].crossing = None;
+            self.amoebas[i].then = None;
+            if (self.amoebas[i].x - home).abs() >= 0.5 {
                 // If someone is still standing there, try again next frame.
                 self.go(i, home, false);
             }
@@ -864,28 +864,28 @@ impl Scene {
         }
 
         // Arrived: do what it came for, if the room is still there.
-        if let Some(a) = self.critters[i].then.take() {
+        if let Some(a) = self.amoebas[i].then.take() {
             if a.span.0 >= room.0 - 0.5 && a.span.1 <= room.1 + 0.5 {
-                let c = &mut self.critters[i];
+                let c = &mut self.amoebas[i];
                 c.claim = hull(c.claim, a.span);
                 c.act = Some(a);
                 return;
             }
         }
 
-        let with_kids = self.critters[i].den.is_some();
+        let with_kids = self.amoebas[i].den.is_some();
         let zones = self.zones();
-        let taken = self.taken(&[&self.critters[i].id]);
-        let x = self.critters[i].x;
+        let taken = self.taken(&[&self.amoebas[i].id]);
+        let x = self.amoebas[i].x;
         // Where it may go without leaving its subagents behind.
-        let near = if with_kids { self.critters[i].claim } else { room };
+        let near = if with_kids { self.amoebas[i].claim } else { room };
         let reach: Vec<Span> = if with_kids { vec![near] } else { zones.clone() };
 
         if !with_kids && !zones.iter().any(|z| x >= z.0 - 0.5 && x <= z.1 + 0.5) {
             // The screen changed under it.
             if let Some(to) = space::nearest(&space::spots(&zones, &taken, rest, rest), x) {
                 if x > self.w as f32 {
-                    self.critters[i].x = to;
+                    self.amoebas[i].x = to;
                 } else {
                     self.go(i, to, false);
                 }
@@ -894,15 +894,15 @@ impl Scene {
         }
 
         // At the edge, ready to cross.
-        if let Some(dir) = self.critters[i].crossing {
+        if let Some(dir) = self.amoebas[i].crossing {
             let off = !with_kids && self.cross(i, dir);
-            self.critters[i].crossing = None;
+            self.amoebas[i].crossing = None;
             if off {
                 return;
             }
         }
 
-        if std::mem::take(&mut self.critters[i].move_along) && !with_kids {
+        if std::mem::take(&mut self.amoebas[i].move_along) && !with_kids {
             let edges: Vec<f32> = zones.iter().flat_map(|z| [z.0, z.1]).collect();
             let spots = space::spots(&[room], &taken, rest, rest);
             for _ in 0..6 {
@@ -914,14 +914,14 @@ impl Scene {
             }
         }
 
-        self.critters[i].idle_left -= dt;
-        self.critters[i].pause -= dt;
-        if self.critters[i].idle_left <= 0.0 {
+        self.amoebas[i].idle_left -= dt;
+        self.amoebas[i].pause -= dt;
+        if self.amoebas[i].idle_left <= 0.0 {
             // Sometimes just go and see another part of the bar.
             if !with_kids && self.roll(i) < outing {
                 let dir = if self.roll(i) < 0.5 { -1.0 } else { 1.0 };
                 if self.roll(i) < 0.5 && (self.cross(i, dir) || self.cross(i, -dir)) {
-                    self.critters[i].idle_left = 0.4 + 1.6 * r;
+                    self.amoebas[i].idle_left = 0.4 + 1.6 * r;
                     return;
                 }
                 let spots = space::spots(&zones, &taken, rest, rest);
@@ -929,16 +929,16 @@ impl Scene {
                     let u = self.roll(i);
                     let to = space::anywhere(&spots, u).filter(|to| (to - x).abs() > unit * 12.0);
                     if to.is_some_and(|to| self.amble(i, to)) {
-                        self.critters[i].idle_left = 0.4 + 1.6 * r;
+                        self.amoebas[i].idle_left = 0.4 + 1.6 * r;
                         return;
                     }
                 }
             }
             // Otherwise something to do, going where there is room for it first.
-            let doing: Vec<Act> = self.critters.iter().flat_map(|c| c.act.iter().chain(&c.then).map(|a| a.act)).collect();
+            let doing: Vec<Act> = self.amoebas.iter().flat_map(|c| c.act.iter().chain(&c.then).map(|a| a.act)).collect();
             for _ in 0..6 {
                 let u = self.roll(i);
-                let act = acts::pick(mood, &self.critters[i].recent, &self.recent, &doing, u);
+                let act = acts::pick(mood, &self.amoebas[i].recent, &self.recent, &doing, u);
                 let seed = self.roll(i);
                 let first = if self.roll(i) < 0.5 { -1.0 } else { 1.0 };
                 let mut best: Option<(f32, ActRun)> = None;
@@ -954,23 +954,23 @@ impl Scene {
                     }
                     let Some(to) = space::nearest(&fits, x) else { continue };
                     if best.as_ref().is_none_or(|(b, _)| (to - x).abs() < (b - x).abs()) {
-                        best = Some((to, ActRun { id: self.critters[i].picks, span: (to + span.0, to + span.1), act, t: 0.0, seed, face }));
+                        best = Some((to, ActRun { id: self.amoebas[i].picks, span: (to + span.0, to + span.1), act, t: 0.0, seed, face }));
                     }
                 }
                 let Some((to, run)) = best else { continue };
                 let here = (to - x).abs() < 0.5;
                 if here {
-                    let c = &mut self.critters[i];
+                    let c = &mut self.amoebas[i];
                     c.claim = hull(c.claim, run.span);
                     c.act = Some(run);
                 } else if self.amble(i, to) {
-                    if self.critters[i].trip.as_ref().is_none_or(|tr| tr.to != to) {
+                    if self.amoebas[i].trip.as_ref().is_none_or(|tr| tr.to != to) {
                         // Only part of the way. Think again on the other side.
-                        self.critters[i].idle_left = 0.3;
+                        self.amoebas[i].idle_left = 0.3;
                         return;
                     }
                     // Book all the room it will need when it gets there.
-                    let c = &mut self.critters[i];
+                    let c = &mut self.amoebas[i];
                     match &mut c.landing {
                         Some(l) => *l = hull(*l, run.span),
                         None => c.claim = hull(c.claim, run.span),
@@ -979,9 +979,9 @@ impl Scene {
                 } else {
                     continue;
                 }
-                self.critters[i].recent.push(act);
-                if self.critters[i].recent.len() > 10 {
-                    self.critters[i].recent.remove(0);
+                self.amoebas[i].recent.push(act);
+                if self.amoebas[i].recent.len() > 10 {
+                    self.amoebas[i].recent.remove(0);
                 }
                 self.recent.push(act);
                 if self.recent.len() > 12 {
@@ -989,8 +989,8 @@ impl Scene {
                 }
                 return;
             }
-            self.critters[i].idle_left = 1.0;
-        } else if self.critters[i].pause <= 0.0 {
+            self.amoebas[i].idle_left = 1.0;
+        } else if self.amoebas[i].pause <= 0.0 {
             // A little stroll, or a look around.
             let stroll = match mood {
                 Mood::Working => 0.8,
@@ -1004,7 +1004,7 @@ impl Scene {
                     self.go(i, to, true);
                 }
             }
-            self.critters[i].pause = 0.5 + 1.3 * r;
+            self.amoebas[i].pause = 0.5 + 1.3 * r;
         }
     }
 
@@ -1013,7 +1013,7 @@ impl Scene {
     /// 0 wander, 1 leash, 2 train, 3 scatter, 4 pyramid.
     #[cfg(test)]
     pub fn force_kid_mode(&mut self, id: &str, mode: u8) {
-        if let Some(c) = self.critters.iter_mut().find(|c| c.id == id) {
+        if let Some(c) = self.amoebas.iter_mut().find(|c| c.id == id) {
             c.kid_mode = [KidMode::Wander, KidMode::Leash, KidMode::Train, KidMode::Scatter, KidMode::Pyramid][mode as usize % 5];
             c.kid_mode_t = 0.0;
             c.kid_mode_n += 1;
@@ -1025,7 +1025,7 @@ impl Scene {
     #[cfg(test)]
     pub fn place(&mut self, id: &str, x: f32) {
         let rest = REST * self.cfg.r_bar;
-        if let Some(c) = self.critters.iter_mut().find(|c| c.id == id) {
+        if let Some(c) = self.amoebas.iter_mut().find(|c| c.id == id) {
             (c.x, c.dx, c.lift, c.scale) = (x, 0.0, 0.0, 1.0);
             (c.act, c.trip, c.then, c.crossing, c.landing) = (None, None, None, None, None);
             c.claim = (x - rest, x + rest);
@@ -1037,7 +1037,7 @@ impl Scene {
     /// Send a blob somewhere a specific way (for previews and tests).
     #[cfg(test)]
     pub fn force_trip(&mut self, id: &str, kind: Trip, to: f32) {
-        if let Some(c) = self.critters.iter_mut().find(|c| c.id == id) {
+        if let Some(c) = self.amoebas.iter_mut().find(|c| c.id == id) {
             c.act = None;
             c.trip = Some(TripRun { id: 0, kind, t: 0.0, to });
         }
@@ -1045,7 +1045,7 @@ impl Scene {
 
     #[cfg(test)]
     pub fn force_act(&mut self, id: &str, act: Act, face: f32, seed: f32) {
-        if let Some(c) = self.critters.iter_mut().find(|c| c.id == id) {
+        if let Some(c) = self.amoebas.iter_mut().find(|c| c.id == id) {
             let span = (c.x, c.x);
             c.act = Some(ActRun { id: 0, span, act, t: 0.0, seed, face });
             c.trip = None;
@@ -1057,7 +1057,7 @@ impl Scene {
     pub fn force_show(&mut self, id: &str, kind: Show, text: &str) {
         let bar = self.bar_ground();
         let r_bar = self.cfg.r_bar;
-        if let Some(c) = self.critters.iter_mut().find(|c| c.id == id) {
+        if let Some(c) = self.amoebas.iter_mut().find(|c| c.id == id) {
             let start = (c.x + c.dx, c.feet - c.lift - c.r * 0.86);
             let end = (c.x, bar - r_bar * 0.86);
             c.act = None;
@@ -1068,7 +1068,7 @@ impl Scene {
     /// Start a specific group activity now (for previews and tests).
     #[cfg(test)]
     pub fn force_group(&mut self, kind: Group, members: Vec<String>) {
-        let homes = members.iter().map(|id| self.critters.iter().find(|c| c.id == *id).map_or(0.0, |c| c.x)).collect();
+        let homes = members.iter().map(|id| self.amoebas.iter().find(|c| c.id == *id).map_or(0.0, |c| c.x)).collect();
         self.group = Some(GroupRun { kind, members, homes, span: (0.0, 0.0), gathering: None, ending: None, t: 0.0, seed: 0.4 });
     }
 
@@ -1079,12 +1079,12 @@ impl Scene {
         }
         let dt = dt.clamp(0.0, 0.1);
         for s in &world.sessions {
-            if s.hidden || self.critters.iter().any(|c| c.id == s.id) {
+            if s.hidden || self.amoebas.iter().any(|c| c.id == s.id) {
                 continue;
             }
             let x = self.spawn_at(hash01(s.session_seed as f32 * 7e-9));
             let rest = REST * self.cfg.r_bar;
-            self.critters.push(Critter {
+            self.amoebas.push(Amoeba {
                 id: s.id.clone(),
                 x,
                 claim: (x - rest, x + rest),
@@ -1143,14 +1143,14 @@ impl Scene {
                 last_status: None,
             });
         }
-        let before = self.critters.len();
-        self.critters.retain(|c| world.get(&c.id).is_some_and(|s| !s.hidden));
+        let before = self.amoebas.len();
+        self.amoebas.retain(|c| world.get(&c.id).is_some_and(|s| !s.hidden));
         // One less to draw is a change too, even if nobody is left.
-        let removed = self.critters.len() != before;
+        let removed = self.amoebas.len() != before;
 
         let (bar, floor, w_px) = (self.bar_ground(), self.floor(), self.w as f32);
         self.plan_group(world, dt);
-        for i in 0..self.critters.len() {
+        for i in 0..self.amoebas.len() {
             self.plan(i, world, dt);
         }
         // Only once everyone is there.
@@ -1163,7 +1163,7 @@ impl Scene {
         let cfg = &self.cfg;
         let only_show = self.only_show;
 
-        for c in self.critters.iter_mut() {
+        for c in self.amoebas.iter_mut() {
             let Some(s) = world.sessions.iter_mut().find(|s| s.id == c.id) else { continue };
 
             // Waking up is startling.
@@ -1720,13 +1720,13 @@ impl Scene {
     /// How long a frame lasts while something is moving. Things in the bar move
     /// a couple of pixels at a time. Shows cross the whole screen, briefly.
     pub fn frame(&self, fps: u32) -> Duration {
-        let show = self.critters.iter().any(|c| c.show.is_some());
+        let show = self.amoebas.iter().any(|c| c.show.is_some());
         Duration::from_millis(1000 / u64::from(if show { fps.max(30) } else { fps }))
     }
 
     pub fn pace(&self, world: &World) -> Pace {
         let mut wait: f32 = 3.0;
-        for c in &self.critters {
+        for c in &self.amoebas {
             let Some(s) = world.get(&c.id) else { continue };
             let busy = s.looks_busy() || s.status == Status::NeedsYou;
             let settling = c.sq.abs() > 0.004 || c.sqv.abs() > 0.02;
@@ -1765,7 +1765,7 @@ impl Scene {
     /// Clickable areas: blobs and their labels. Everything else passes through.
     pub fn input_rects(&self) -> Vec<Rect> {
         let mut v = vec![];
-        for r in self.critters.iter().filter_map(|c| c.render.as_ref()) {
+        for r in self.amoebas.iter().filter_map(|c| c.render.as_ref()) {
             v.push(r.body);
             if let Some((_, l)) = &r.label {
                 v.push(*l);
@@ -1775,7 +1775,7 @@ impl Scene {
     }
 
     pub fn hit(&self, x: f64, y: f64) -> Option<String> {
-        self.critters.iter().rev().find_map(|c| {
+        self.amoebas.iter().rev().find_map(|c| {
             let r = c.render.as_ref()?;
             let on = r.body.contains(x, y) || r.label.as_ref().is_some_and(|(_, l)| l.contains(x, y));
             on.then(|| c.id.clone())
@@ -1787,7 +1787,7 @@ impl Scene {
         let mut touched = vec![];
         let g = ((self.cfg.r_out / 13.0).round() as i32).max(2);
         // Bar blobs first, so anything out on the screen draws on top.
-        let mut order: Vec<&Critter> = self.critters.iter().collect();
+        let mut order: Vec<&Amoeba> = self.amoebas.iter().collect();
         order.sort_by(|a, b| a.r.total_cmp(&b.r));
         for c in order {
             let Some(r) = &c.render else { continue };
@@ -1835,7 +1835,7 @@ impl Scene {
 /// Turn a blob's state into balls, colors and boxes.
 #[allow(clippy::too_many_arguments)]
 fn build(
-    c: &Critter,
+    c: &Amoeba,
     s: &Session,
     cfg: &Config,
     on_bar: bool,
@@ -2155,7 +2155,7 @@ mod tests {
                 let later = t + std::time::Duration::from_secs(i);
                 w.tick(later);
                 sc.step(&mut w, later, 0.033);
-                assert!(sc.critters[0].show.is_none() && sc.critters[0].feet <= 32.0, "{event}");
+                assert!(sc.amoebas[0].show.is_none() && sc.amoebas[0].feet <= 32.0, "{event}");
             }
         }
     }
@@ -2169,20 +2169,20 @@ mod tests {
             run(&mut sc, &mut w, 1.0);
             w.apply(&ev("Stop", json!({})), t + std::time::Duration::from_secs(secs));
             // Not until it has got where it was going.
-            while sc.critters[0].trip.is_some() {
+            while sc.amoebas[0].trip.is_some() {
                 sc.step(&mut w, t, 0.033);
             }
             run(&mut sc, &mut w, 0.1);
-            let sh = sc.critters[0].show.as_ref().expect("a show started");
+            let sh = sc.amoebas[0].show.as_ref().expect("a show started");
             assert_eq!(sh.kind == Show::Peek, secs < 120);
             run(&mut sc, &mut w, most);
-            let c = &sc.critters[0];
+            let c = &sc.amoebas[0];
             assert!(c.show.is_none(), "still out after {most} s");
             assert!(c.feet <= 32.0 && (c.r - sc.cfg.r_bar).abs() < 1.0, "small and in the bar, r={}", c.r);
             // It stays there from then on.
             for _ in 0..600 {
                 sc.step(&mut w, t, 0.033);
-                assert!(sc.critters[0].show.is_none());
+                assert!(sc.amoebas[0].show.is_none());
             }
         }
     }
@@ -2196,20 +2196,20 @@ mod tests {
             w.apply(&ev("UserPromptSubmit", json!({})), t);
             w.apply(&ev("SubagentStart", json!({"agent_id": "k1"})), t);
             run(&mut sc, &mut w, 1.5);
-            assert_eq!(sc.critters[0].kids[0].phase, KidPhase::Wander);
+            assert_eq!(sc.amoebas[0].kids[0].phase, KidPhase::Wander);
             // Far enough away that it has no reason to step aside.
-            sc.critters[0].kids[0].target = sc.critters[0].kids[0].x;
-            sc.critters[0].kids[0].t = 0.0;
+            sc.amoebas[0].kids[0].target = sc.amoebas[0].kids[0].x;
+            sc.amoebas[0].kids[0].t = 0.0;
             (sc, w)
         };
         let ((mut a, mut wa), (mut b, mut wb)) = (make(), make());
         for i in 0..15 {
-            b.critters[0].x += 3.0 * if a.critters[0].kids[0].x > a.critters[0].x { -1.0 } else { 1.0 };
-            b.critters[0].blend_from[1] = 40.0 * (i % 2) as f32;
-            b.critters[0].r = 26.0;
+            b.amoebas[0].x += 3.0 * if a.amoebas[0].kids[0].x > a.amoebas[0].x { -1.0 } else { 1.0 };
+            b.amoebas[0].blend_from[1] = 40.0 * (i % 2) as f32;
+            b.amoebas[0].r = 26.0;
             a.step(&mut wa, t, 0.033);
             b.step(&mut wb, t, 0.033);
-            let (ka, kb) = (&a.critters[0].kids[0], &b.critters[0].kids[0]);
+            let (ka, kb) = (&a.amoebas[0].kids[0], &b.amoebas[0].kids[0]);
             assert_eq!((ka.x, ka.lift, ka.r), (kb.x, kb.lift, kb.r), "frame {i}");
         }
     }
@@ -2229,9 +2229,9 @@ mod tests {
             run(&mut sc, &mut w, 0.5);
             w.apply(&ev("SubagentStop", json!({"agent_id": "k1"})), t);
             let mut last: Vec<(f32, f32)> = vec![];
-            while sc.critters[0].show.is_some() {
+            while sc.amoebas[0].show.is_some() {
                 sc.step(&mut w, t, 0.033);
-                let c = &sc.critters[0];
+                let c = &sc.amoebas[0];
                 if c.show.is_none() {
                     break;
                 }
@@ -2246,7 +2246,7 @@ mod tests {
                 last = now;
             }
             run(&mut sc, &mut w, 8.0);
-            assert_eq!(sc.critters[0].kids.len(), 2, "{kind:?}: then leaps in");
+            assert_eq!(sc.amoebas[0].kids.len(), 2, "{kind:?}: then leaps in");
         }
     }
 
@@ -2284,7 +2284,7 @@ mod tests {
                 w.tick(t + crate::state::DEFAULT_SLEEP);
             }
             run(&mut sc, &mut w, 1.0);
-            let r = sc.critters[0].render.as_ref().unwrap();
+            let r = sc.amoebas[0].render.as_ref().unwrap();
             (r.balls[0].pulse.is_some(), r.style.outline)
         };
         let new = ("SessionStart", json!({"source": "startup"}));
@@ -2308,26 +2308,26 @@ mod tests {
         let t = Instant::now();
         w.apply(&ev("UserPromptSubmit", json!({})), t);
         run(&mut sc, &mut w, 1.0);
-        while sc.critters[0].trip.is_some() {
+        while sc.amoebas[0].trip.is_some() {
             sc.step(&mut w, t, 0.033);
         }
         w.apply(&ev("PreCompact", json!({"trigger": "auto"})), t);
         run(&mut sc, &mut w, 1.0);
         for _ in 0..900 {
             sc.step(&mut w, t, 0.033);
-            let c = &sc.critters[0];
+            let c = &sc.amoebas[0];
             assert!(c.trip.is_none() && c.act.is_none() && !c.props.is_empty());
             let pose = Pose { scale: c.scale, squash: c.pose_squash, props: c.props.clone(), ..Pose::default() };
             let (a, b) = space::pose_span(&pose, &sc.ctx_at(c.x, 1.0, 0.0)).unwrap();
             assert!(a >= c.claim.0 - 0.5 && b <= c.claim.1 + 0.5, "{a}..{b} outside {:?}", c.claim);
         }
-        assert!(sc.critters[0].scale < 0.8, "squeezed smaller");
-        let mut last = sc.critters[0].scale;
+        assert!(sc.amoebas[0].scale < 0.8, "squeezed smaller");
+        let mut last = sc.amoebas[0].scale;
         w.apply(&ev("PostCompact", json!({"trigger": "auto"})), t);
         for _ in 0..15 {
             sc.step(&mut w, t, 0.033);
-            assert!((sc.critters[0].scale - last).abs() < 0.12, "snapped back");
-            last = sc.critters[0].scale;
+            assert!((sc.amoebas[0].scale - last).abs() < 0.12, "snapped back");
+            last = sc.amoebas[0].scale;
         }
     }
 
@@ -2351,7 +2351,7 @@ mod tests {
         run(&mut sc, &mut w, 2.0);
         w.sessions[0].status = Status::Done;
         run(&mut sc, &mut w, 0.2);
-        let r = sc.critters[0].render.as_ref().unwrap();
+        let r = sc.amoebas[0].render.as_ref().unwrap();
         assert_eq!((r.style.outline, r.kid_style.outline), (Some(GREEN), None));
     }
 
@@ -2363,7 +2363,7 @@ mod tests {
         w.apply(&ev("SubagentStart", json!({"agent_id": "k1"})), t);
         w.apply(&ev("SubagentStart", json!({"agent_id": "k2"})), t);
         run(&mut sc, &mut w, 3.0);
-        let c = &sc.critters[0];
+        let c = &sc.amoebas[0];
         assert_eq!(c.kids.len(), 2);
         assert!(c.kids.iter().all(|k| k.phase == KidPhase::Wander));
         let r = c.render.as_ref().unwrap();
@@ -2372,11 +2372,11 @@ mod tests {
         // The subagent finishing does not make it vanish: it walks back first.
         w.apply(&ev("SubagentStop", json!({"agent_id": "k1"})), t);
         run(&mut sc, &mut w, 0.1);
-        assert_eq!(sc.critters[0].kids.len(), 2);
-        assert!(sc.critters[0].kids.iter().any(|k| k.phase == KidPhase::Return));
+        assert_eq!(sc.amoebas[0].kids.len(), 2);
+        assert!(sc.amoebas[0].kids.iter().any(|k| k.phase == KidPhase::Return));
         run(&mut sc, &mut w, 6.0);
-        assert_eq!(sc.critters[0].kids.len(), 1, "absorbed after returning");
-        assert_eq!(sc.critters[0].kids[0].id, "k2");
+        assert_eq!(sc.amoebas[0].kids.len(), 1, "absorbed after returning");
+        assert_eq!(sc.amoebas[0].kids[0].id, "k2");
     }
 
     /// The last blob to go takes everything it drew with it, whatever it was
@@ -2388,7 +2388,7 @@ mod tests {
             let t = Instant::now();
             w.apply(&ev("UserPromptSubmit", json!({})), t);
             run(&mut sc, &mut w, 0.5);
-            let to = sc.critters[0].x + 190.0;
+            let to = sc.amoebas[0].x + 190.0;
             sc.force_trip("a", kind, to);
             run(&mut sc, &mut w, 1.2);
             w.apply(&ev("SessionEnd", json!({})), t);
@@ -2399,7 +2399,7 @@ mod tests {
                 let any = !gone.is_empty();
                 gone.iter().for_each(|id| w.remove(id));
                 if changed || any {
-                    on_screen = sc.critters.iter().any(|c| c.render.is_some());
+                    on_screen = sc.amoebas.iter().any(|c| c.render.is_some());
                 }
             }
             assert!(!on_screen, "{kind:?} left something on the screen");
@@ -2490,7 +2490,7 @@ mod tests {
             if let Some(g) = sc.group.as_ref().filter(|g| g.gathering.is_none()) {
                 groups += (g.t <= 0.034) as usize;
             }
-            for c in &sc.critters {
+            for c in &sc.amoebas {
                 trips.extend(c.trip.as_ref().map(|t| format!("{:?}", t.kind)));
                 if let Some(a) = c.act.filter(|a| a.act.at_item()) {
                     at_items.insert(a.act.name());
@@ -2501,7 +2501,7 @@ mod tests {
                 let what = || format!("frame {frame}: {} act {:?} trip {:?} at {} claim {:?}", c.id, c.act.map(|a| a.act), c.trip.as_ref().map(|t| t.kind), c.x, c.claim);
                 // Nobody else's claim touches this one.
                 for mine in std::iter::once(c.claim).chain(c.landing) {
-                    for o in sc.critters.iter().filter(|o| o.id != c.id) {
+                    for o in sc.amoebas.iter().filter(|o| o.id != c.id) {
                         for theirs in std::iter::once(o.claim).chain(o.landing) {
                             assert!(!overlaps(mine, theirs), "{} overlaps {} {theirs:?}", what(), o.id);
                         }
@@ -2550,7 +2550,7 @@ mod tests {
         let mut seen = vec![(f32::MAX, f32::MIN); 4];
         for _ in 0..(300.0 / 0.033) as usize {
             sc.step(&mut w, t, 0.033);
-            for (c, s) in sc.critters.iter().zip(&mut seen) {
+            for (c, s) in sc.amoebas.iter().zip(&mut seen) {
                 *s = (s.0.min(c.x), s.1.max(c.x));
             }
         }
@@ -2575,7 +2575,7 @@ mod tests {
         let mut last = [0u32; 3];
         for _ in 0..(600.0 / 0.033) as usize {
             sc.step(&mut w, t, 0.033);
-            for (c, last) in sc.critters.iter().zip(&mut last) {
+            for (c, last) in sc.amoebas.iter().zip(&mut last) {
                 let Some(tr) = c.trip.as_ref().filter(|tr| tr.id != *last) else { continue };
                 *last = tr.id;
                 if (c.x < 900.0) != (tr.to < 900.0) {
@@ -2598,14 +2598,14 @@ mod tests {
         let t = Instant::now();
         w.apply(&ev("UserPromptSubmit", json!({})), t);
         run(&mut sc, &mut w, 1.0);
-        let x = sc.critters[0].x;
+        let x = sc.amoebas[0].x;
         sc.items.push((x - 30.0, x + 30.0));
         sc.items.sort_by(|a, b| a.0.total_cmp(&b.0));
         run(&mut sc, &mut w, 45.0);
-        while sc.critters[0].trip.is_some() {
+        while sc.amoebas[0].trip.is_some() {
             sc.step(&mut w, t, 0.033);
         }
-        let c = &sc.critters[0];
+        let c = &sc.amoebas[0];
         assert!(sc.zones().iter().any(|z| c.x >= z.0 && c.x <= z.1), "still at {} on a new item at {x}", c.x);
     }
 
@@ -2626,7 +2626,7 @@ mod tests {
             sc.step(&mut w, t, 0.033);
             let state = sc.group.as_ref().map(|g| g.gathering.is_some());
             if let Some(g) = &sc.group {
-                let at = |id: &String| sc.critters.iter().find(|c| c.id == *id).unwrap().x;
+                let at = |id: &String| sc.amoebas.iter().find(|c| c.id == *id).unwrap().x;
                 if before.is_none() && state == Some(true) {
                     meetings += 1;
                     far |= g.members.iter().zip(&g.homes).any(|(id, h)| (at(id) - h).abs() > 150.0);
@@ -2676,17 +2676,17 @@ mod tests {
             let t = Instant::now();
             w.apply(&ev("UserPromptSubmit", json!({})), t);
             run(&mut sc, &mut w, 0.5);
-            let to = if sc.critters[0].x < 960.0 { 1400.0 } else { 500.0 };
+            let to = if sc.amoebas[0].x < 960.0 { 1400.0 } else { 500.0 };
             sc.force_trip("a", kind, to);
             run(&mut sc, &mut w, 1.5);
             w.apply(&ev("Stop", json!({})), t);
             run(&mut sc, &mut w, 0.2);
-            assert!(sc.critters[0].show.is_none() && sc.critters[0].trip.is_some(), "{kind:?}");
-            while sc.critters[0].trip.is_some() {
+            assert!(sc.amoebas[0].show.is_none() && sc.amoebas[0].trip.is_some(), "{kind:?}");
+            while sc.amoebas[0].trip.is_some() {
                 sc.step(&mut w, t, 0.033);
             }
             run(&mut sc, &mut w, 0.1);
-            assert!(sc.critters[0].show.is_some() && sc.critters[0].x == to, "{kind:?}");
+            assert!(sc.amoebas[0].show.is_some() && sc.amoebas[0].x == to, "{kind:?}");
         }
     }
 
@@ -2699,7 +2699,7 @@ mod tests {
         w.apply(&ev("UserPromptSubmit", json!({})), t);
         // Out of sight (in a rocket, underground, off the top) does not count.
         let pos = |sc: &Scene| {
-            let c = &sc.critters[0];
+            let c = &sc.amoebas[0];
             let seen = c.scale > 0.05 && c.lift > -2.0 * c.r && c.lift < 29.0 + c.r;
             seen.then_some((c.x + c.dx, c.lift))
         };

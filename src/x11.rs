@@ -97,8 +97,8 @@ pub fn run(cfg: Config, world: World, open_cmd: String, scale: i32, find_items: 
                 | EventMask::BUTTON_PRESS,
         );
     conn.create_window(32, win, root, x, y, pw as u16, ph as u16, 0, WindowClass::INPUT_OUTPUT, visual, &aux)?.check()?;
-    conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_CLASS, AtomEnum::STRING, b"critters\0critters\0")?;
-    conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, b"critters")?;
+    conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_CLASS, AtomEnum::STRING, b"clamoebar\0clamoebar\0")?;
+    conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, b"clamoebar")?;
     // Clicks pass through everywhere until there is a blob to click. This has
     // to happen before the window is shown.
     set_input(&conn, win, &[])?;
@@ -133,7 +133,7 @@ pub fn run(cfg: Config, world: World, open_cmd: String, scale: i32, find_items: 
     let buf = vec![0; (pw * ph * 4) as usize];
     let mut o = Overlay { conn, root, win, gc, scale, left: x as i32, pw, ph, buf, drawn: vec![], input: vec![], scene, world, transcripts: Default::default(), open_cmd };
 
-    let log = crate::env_num("CRITTERS_LOG", 0) == 1;
+    let log = crate::env_num("CLAMOEBAR_LOG", 0) == 1;
     let mut logged = std::collections::HashMap::new();
     let mut logged_group = None;
     let fps = crate::fps();
@@ -226,7 +226,7 @@ fn wait_for_wm(conn: &RustConnection, root: Window) -> Res<()> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    eprintln!("critters: no window manager after 10 s, going ahead anyway");
+    eprintln!("clamoebar: no window manager after 10 s, going ahead anyway");
     Ok(())
 }
 
@@ -244,11 +244,11 @@ fn watch_items(bar_h: i32, tx: Sender<Msg>) {
             .stderr(Stdio::null())
             .spawn();
         let Ok(mut child) = child else {
-            eprintln!("critters: no python3, so not looking for the things in the bar");
+            eprintln!("clamoebar: no python3, so not looking for the things in the bar");
             return;
         };
         for line in std::io::BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
-            eprintln!("critters: things in the bar: {line}");
+            eprintln!("clamoebar: things in the bar: {line}");
             if tx.send(Msg::Items(parse_items(&line))).is_err() {
                 break;
             }
@@ -398,7 +398,7 @@ impl Overlay {
             Event::ConfigureNotify(e) if e.window == self.root => self.refit(),
             Event::RandrScreenChangeNotify(_) | Event::RandrNotify(_) => self.refit(),
             Event::Error(e) => {
-                eprintln!("critters: X error: {e:?}");
+                eprintln!("clamoebar: X error: {e:?}");
                 Ok(false)
             }
             _ => Ok(false),
@@ -514,12 +514,12 @@ mod tests {
     #[test]
     fn finds_the_right_vscode_window() {
         let w = vec![
-            (1, "main.rs - critters - Visual Studio Code".to_string()),
-            (2, "critters-old - Visual Studio Code".to_string()),
+            (1, "main.rs - clamoebar - Visual Studio Code".to_string()),
+            (2, "clamoebar-old - Visual Studio Code".to_string()),
             (3, "research - Visual Studio Code".to_string()),
         ];
-        assert_eq!(match_title(&w, "/p/critters"), Some(1));
-        assert_eq!(match_title(&w, "/p/critters-old"), Some(2));
+        assert_eq!(match_title(&w, "/p/clamoebar"), Some(1));
+        assert_eq!(match_title(&w, "/p/clamoebar-old"), Some(2));
         assert_eq!(match_title(&w, "/p/research/deep/inside"), Some(3));
         assert_eq!(match_title(&w, "/p/other"), None);
         assert_eq!(match_title(&w, ""), None);

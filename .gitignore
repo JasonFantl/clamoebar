@@ -1,6 +1,7 @@
 /target/
 # Built program: it contains paths from the machine that built it.
 /critters
+/clamoebar
 # Personal notes.
 /CLAUDE.md
 /.claude/

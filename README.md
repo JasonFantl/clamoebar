@@ -1,4 +1,10 @@
-# critters
+<p align="center">
+  <img src="demo/logo.svg" width="384" alt="A red-orange pixel blob on a top bar, with two small subagent blobs next to it">
+</p>
+
+# clamoebar
+
+*Claude + amoeba + bar*
 
 A pixel blob for each of your Claude Code sessions. They live in your top bar
 and show at a glance which sessions are working, which need you, and which are
@@ -55,11 +61,14 @@ Python 3 and curl, but not root. The download is self-contained, for x86_64 and
 ARM64.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/JasonFantl/critters/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/JasonFantl/clamoebar/main/install.sh | bash
 ```
 
-This adds hooks to `~/.claude/settings.json` (after a backup), starts critters,
+This adds hooks to `~/.claude/settings.json` (after a backup), starts clamoebar,
 and starts it again whenever you log in. Then restart your Claude Code sessions.
+
+It was called critters until version 0.2. Installing clamoebar replaces
+critters, and your `CRITTERS_` settings still work.
 
 To build it yourself with [Rust](https://rustup.rs), clone the repo and run
 `./install.sh --build`.
@@ -67,17 +76,17 @@ To build it yourself with [Rust](https://rustup.rs), clone the repo and run
 To remove everything:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/JasonFantl/critters/main/install.sh | bash -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/JasonFantl/clamoebar/main/install.sh | bash -s -- --uninstall
 ```
 
 Settings are environment variables, listed at the top of
-[src/main.rs](src/main.rs). For example, `CRITTERS_FPS=15` uses a little less
+[src/main.rs](src/main.rs). For example, `CLAMOEBAR_FPS=15` uses a little less
 CPU than the usual 20.
 
 ## Privacy
 
 Everything stays on your computer. Claude Code's hooks send events, including
-prompts and tool input, to critters on 127.0.0.1. It also checks new lines in
+prompts and tool input, to clamoebar on 127.0.0.1. It also checks new lines in
 the transcripts of busy sessions, to notice when you press Esc. On GNOME, it
 uses accessibility information to find the clock and icons, without reading
 their text. On COSMIC, clicking a terminal or desktop app session reads the

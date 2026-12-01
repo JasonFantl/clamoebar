@@ -13,7 +13,7 @@ pub const SETTLE: Duration = Duration::from_secs(6);
 pub const SUBAGENT_STALE: Duration = Duration::from_secs(15 * 60);
 /// A cancelled compaction sends no hook. Never show one for longer than this.
 pub const COMPACT_MOST: Duration = Duration::from_secs(5 * 60);
-/// How long after finishing a session falls asleep. Override with CRITTERS_SLEEP
+/// How long after finishing a session falls asleep. Override with CLAMOEBAR_SLEEP
 /// (seconds).
 pub const DEFAULT_SLEEP: Duration = Duration::from_secs(3 * 60);
 /// Sessions that went silent without a SessionEnd (window closed, crash) are dropped.
@@ -341,7 +341,7 @@ impl World {
         let s = self.get_or_create(id, cwd, now);
         s.last_event = now;
         s.hidden = false;
-        if let Some(h) = ev.get("critters_host").and_then(Value::as_str).filter(|h| !h.is_empty()) {
+        if let Some(h) = ev.get("clamoebar_host").and_then(Value::as_str).filter(|h| !h.is_empty()) {
             s.host = h.to_string();
         }
         let before = (s.status, s.kicks, s.subagent_ids.len(), s.stumble_until, s.is_compacting());

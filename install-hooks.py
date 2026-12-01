@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Add the critters hooks to ~/.claude/settings.json (user level, so every
+"""Add the clamoebar hooks to ~/.claude/settings.json (user level, so every
 Claude Code session reports, including the VS Code extension's).
 
 Keeps every hook you already have, makes a backup first, and is safe to run
-twice. Run with --remove to take the critters hooks back out.
+twice. Run with --remove to take the clamoebar hooks back out.
 """
 import json, re, shutil, sys, time
 from pathlib import Path
@@ -17,12 +17,12 @@ EVENTS = [
     "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd",
     "PreCompact", "PostCompact",
 ]
-# Silent and fast: if critters is not running, curl fails in a millisecond.
+# Silent and fast: if clamoebar is not running, curl fails in a millisecond.
 # The 3 s is only for a computer too busy to answer, where 1 s lost events, and `|| true` keeps Claude Code from showing a hook error.
 COMMAND = (
     "curl -s -m 3 -o /dev/null -H 'Content-Type: application/json' "
     # Says whether the session runs in a terminal or the VS Code extension.
-    '-H "X-Critters-Host: $CLAUDE_CODE_ENTRYPOINT" '
+    '-H "X-Clamoebar-Host: $CLAUDE_CODE_ENTRYPOINT" '
     f"--data-binary @- http://127.0.0.1:{PORT}/hook || true"
 )
 HANDLER = {"type": "command", "command": COMMAND, "timeout": 5}
@@ -38,7 +38,7 @@ def main():
     try:
         settings = json.loads(path.read_text()) if path.exists() else {}
     except ValueError as e:
-        sys.exit(f"critters: {path} is not valid JSON, so it was left alone. Please fix it first. ({e})")
+        sys.exit(f"clamoebar: {path} is not valid JSON, so it was left alone. Please fix it first. ({e})")
     before = json.dumps(settings)
 
     hooks = settings.setdefault("hooks", {})
@@ -68,7 +68,7 @@ def main():
 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(settings, indent=2) + "\n")
-    print(("removed critters hooks from " if remove else "installed critters hooks in ") + str(path))
+    print(("removed clamoebar hooks from " if remove else "installed clamoebar hooks in ") + str(path))
     print("new Claude Code sessions pick this up; restart open ones (or reload the VS Code window)")
 
 

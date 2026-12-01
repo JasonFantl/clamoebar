@@ -1,34 +1,34 @@
-//! critters: one blob per Claude Code session. They live in the top bar, wobble
+//! clamoebar: one blob per Claude Code session. They live in the top bar, wobble
 //! while they work, bud off small blobs for subagents, and get a green outline
 //! when they want you. When a session finishes, its blob pops out for a moment
 //! and goes straight back to the bar.
 //!
-//!   critters                 run the overlay and listen for hook events on 127.0.0.1:7357
-//!   critters --demo          same, plus fake sessions acting out every state
+//!   clamoebar                 run the overlay and listen for hook events on 127.0.0.1:7357
+//!   clamoebar --demo          same, plus fake sessions acting out every state
 //!
-//! Environment:
-//!   CRITTERS_PORT    listening port (default 7357)
-//!   CRITTERS_BAR_H   height of your top panel in logical pixels (default 32)
-//!   CRITTERS_FREE    where blobs may go along the bar, as from-to pairs: fractions of the
-//!                    screen width, or pixels. By default critters asks GNOME where the
-//!                    things in its top bar are, or else uses 0.18-0.445,0.555-0.91
-//!   CRITTERS_BAR_R   blob radius in the bar (default: 0.28 of the panel height)
-//!   CRITTERS_R       blob radius out on the screen (default 26)
-//!   CRITTERS_BAR_PIXEL  logical pixels per blob pixel in the bar (default 2)
-//!   CRITTERS_PIXEL   logical pixels per blob pixel out on the screen (default 3)
-//!   CRITTERS_STAY    1 = same as CRITTERS_SHOWS=0
-//!   CRITTERS_SOCIAL  average seconds between group activities (default 45)
-//!   CRITTERS_SHOWS   0 = never leave the bar, not even for a moment on finishing
-//!   CRITTERS_FPS     frames a second in the bar, 5 to 60 (default 20). Shows always get
-//!                    at least 30. This is most of the CPU use, mainly in the compositor
-//!   CRITTERS_SHOW    always this big show: lap, banner, fireworks, knock or confetti
-//!   CRITTERS_LONG    seconds of work that earn a big show instead of a quick peek (default 120)
-//!   CRITTERS_NAG     seconds a prompt waits before its blob knocks on the screen (default 0: never)
-//!   CRITTERS_SLEEP   seconds after finishing before a blob falls asleep (default 180)
-//!   CRITTERS_LOG     1 = print each hook event received (names and ids, never prompts)
-//!   CRITTERS_BACKEND auto (default), wayland (layer-shell) or x11 (GNOME, through Xwayland)
-//!   CRITTERS_SCALE   x11 only: device pixels per logical pixel (default 1)
-//!   CRITTERS_OPEN    shell snippet run on left click; $1 = project dir, $2 = session id
+//! Environment (the old CRITTERS_ names work too):
+//!   CLAMOEBAR_PORT    listening port (default 7357)
+//!   CLAMOEBAR_BAR_H   height of your top panel in logical pixels (default 32)
+//!   CLAMOEBAR_FREE    where blobs may go along the bar, as from-to pairs: fractions of the
+//!                     screen width, or pixels. By default clamoebar asks GNOME where the
+//!                     things in its top bar are, or else uses 0.18-0.445,0.555-0.91
+//!   CLAMOEBAR_BAR_R   blob radius in the bar (default: 0.28 of the panel height)
+//!   CLAMOEBAR_R       blob radius out on the screen (default 26)
+//!   CLAMOEBAR_BAR_PIXEL  logical pixels per blob pixel in the bar (default 2)
+//!   CLAMOEBAR_PIXEL   logical pixels per blob pixel out on the screen (default 3)
+//!   CLAMOEBAR_STAY    1 = same as CLAMOEBAR_SHOWS=0
+//!   CLAMOEBAR_SOCIAL  average seconds between group activities (default 45)
+//!   CLAMOEBAR_SHOWS   0 = never leave the bar, not even for a moment on finishing
+//!   CLAMOEBAR_FPS     frames a second in the bar, 5 to 60 (default 20). Shows always get
+//!                     at least 30. This is most of the CPU use, mainly in the compositor
+//!   CLAMOEBAR_SHOW    always this big show: lap, banner, fireworks, knock or confetti
+//!   CLAMOEBAR_LONG    seconds of work that earn a big show instead of a quick peek (default 120)
+//!   CLAMOEBAR_NAG     seconds a prompt waits before its blob knocks on the screen (default 0: never)
+//!   CLAMOEBAR_SLEEP   seconds after finishing before a blob falls asleep (default 180)
+//!   CLAMOEBAR_LOG     1 = print each hook event received (names and ids, never prompts)
+//!   CLAMOEBAR_BACKEND auto (default), wayland (layer-shell) or x11 (GNOME, through Xwayland)
+//!   CLAMOEBAR_SCALE   x11 only: device pixels per logical pixel (default 1)
+//!   CLAMOEBAR_OPEN    shell snippet run on left click; $1 = project dir, $2 = session id
 
 mod activities;
 mod breach;
@@ -87,26 +87,35 @@ const BTN_LEFT: u32 = 0x110;
 const DEFAULT_OPEN: &str = r#"
 # From a terminal or the desktop app: never resume the same session a second
 # time in VS Code. On COSMIC, cosmic.rs brings up its window instead.
-case "$CRITTERS_HOST" in cli|sdk-*|claude-desktop*) exit 0;; esac
-if [ "$CRITTERS_RAISED" != 1 ]; then
+case "$CLAMOEBAR_HOST" in cli|sdk-*|claude-desktop*) exit 0;; esac
+if [ "$CLAMOEBAR_RAISED" != 1 ]; then
   [ -n "$1" ] && command -v code >/dev/null && code "$1" >/dev/null 2>&1
 fi
 sleep 0.4
 xdg-open "vscode://anthropic.claude-code/open?session=$2" >/dev/null 2>&1
 "#;
 
+/// A setting. This was called critters until 0.2, so CRITTERS_ names still work.
+fn setting(name: &str) -> Option<String> {
+    setting_from(name, |n| std::env::var(n).ok())
+}
+
+fn setting_from(name: &str, get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    get(name).or_else(|| get(&name.replacen("CLAMOEBAR_", "CRITTERS_", 1)))
+}
+
 fn env_num<T: std::str::FromStr>(name: &str, default: T) -> T {
-    std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+    setting(name).and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
 /// How smooth the bar is. GNOME's share of the work goes with it.
 fn fps() -> u32 {
-    env_num("CRITTERS_FPS", 20).clamp(5, 60)
+    env_num("CLAMOEBAR_FPS", 20).clamp(5, 60)
 }
 
-/// CRITTERS_SHOW=fireworks: any part of a show's name.
+/// CLAMOEBAR_SHOW=fireworks: any part of a show's name.
 fn only_show() -> Option<activities::Show> {
-    let want = std::env::var("CRITTERS_SHOW").ok().filter(|w| !w.is_empty())?.to_uppercase();
+    let want = setting("CLAMOEBAR_SHOW").filter(|w| !w.is_empty())?.to_uppercase();
     activities::BIG_SHOWS.iter().copied().find(|s| s.name().contains(&want))
 }
 
@@ -122,10 +131,10 @@ fn free_stretches() -> Vec<(f32, f32)> {
             })
             .collect()
     };
-    if let Ok(v) = std::env::var("CRITTERS_FREE") {
+    if let Some(v) = setting("CLAMOEBAR_FREE") {
         match parse(&v) {
             Some(free) => return free,
-            None => eprintln!("critters: cannot read CRITTERS_FREE={v}, using the default"),
+            None => eprintln!("clamoebar: cannot read CLAMOEBAR_FREE={v}, using the default"),
         }
     }
     vec![(0.18, 0.445), (0.555, 0.91)]
@@ -133,45 +142,45 @@ fn free_stretches() -> Vec<(f32, f32)> {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let bar_h = env_num("CRITTERS_BAR_H", 32).clamp(8, 200);
+    let bar_h = env_num("CLAMOEBAR_BAR_H", 32).clamp(8, 200);
     let cfg = Config {
         bar_h,
-        cell_bar: env_num("CRITTERS_BAR_PIXEL", 2).clamp(1, 8),
-        cell_out: env_num("CRITTERS_PIXEL", 3).clamp(1, 12),
+        cell_bar: env_num("CLAMOEBAR_BAR_PIXEL", 2).clamp(1, 8),
+        cell_out: env_num("CLAMOEBAR_PIXEL", 3).clamp(1, 12),
         free: free_stretches(),
         packed: false,
-        r_bar: env_num("CRITTERS_BAR_R", bar_h as f32 * 0.28).clamp(3.0, 100.0),
-        r_out: env_num("CRITTERS_R", 26.0f32).clamp(6.0, 200.0),
-        social: env_num("CRITTERS_SOCIAL", 45.0f32).max(5.0),
-        shows: env_num("CRITTERS_SHOWS", 1) == 1 && env_num("CRITTERS_STAY", 0) != 1,
+        r_bar: env_num("CLAMOEBAR_BAR_R", bar_h as f32 * 0.28).clamp(3.0, 100.0),
+        r_out: env_num("CLAMOEBAR_R", 26.0f32).clamp(6.0, 200.0),
+        social: env_num("CLAMOEBAR_SOCIAL", 45.0f32).max(5.0),
+        shows: env_num("CLAMOEBAR_SHOWS", 1) == 1 && env_num("CLAMOEBAR_STAY", 0) != 1,
     };
     let demo_mode = args.iter().any(|a| a == "--demo");
-    let sleep_after = if demo_mode { 25 } else { env_num("CRITTERS_SLEEP", 180u64) };
+    let sleep_after = if demo_mode { 25 } else { env_num("CLAMOEBAR_SLEEP", 180u64) };
 
     // Bind the port first: a second copy should fail loudly, not draw twice.
-    let port: u16 = env_num("CRITTERS_PORT", 7357);
+    let port: u16 = env_num("CLAMOEBAR_PORT", 7357);
     let server = match tiny_http::Server::http(("127.0.0.1", port)) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("critters: cannot listen on 127.0.0.1:{port}: {e} (already running?)");
+            eprintln!("clamoebar: cannot listen on 127.0.0.1:{port}: {e} (already running?)");
             std::process::exit(1);
         }
     };
 
     let world = World {
         sleep_after: Duration::from_secs(sleep_after),
-        long: Duration::from_secs(if demo_mode { 8 } else { env_num("CRITTERS_LONG", 120u64) }),
-        nag_after: Some(env_num("CRITTERS_NAG", 0u64)).filter(|n| *n > 0).map(Duration::from_secs),
+        long: Duration::from_secs(if demo_mode { 8 } else { env_num("CLAMOEBAR_LONG", 120u64) }),
+        nag_after: Some(env_num("CLAMOEBAR_NAG", 0u64)).filter(|n| *n > 0).map(Duration::from_secs),
         ..World::default()
     };
-    let open_cmd = std::env::var("CRITTERS_OPEN").unwrap_or_else(|_| DEFAULT_OPEN.to_string());
+    let open_cmd = setting("CLAMOEBAR_OPEN").unwrap_or_else(|| DEFAULT_OPEN.to_string());
 
     // GNOME has no layer-shell. There the overlay is an X11 window instead.
-    let backend = std::env::var("CRITTERS_BACKEND").unwrap_or_default();
+    let backend = setting("CLAMOEBAR_BACKEND").unwrap_or_default();
     let wayland = if backend == "x11" { None } else { connect_layer_shell() };
     let Some((conn, globals, event_queue)) = wayland else {
         if backend == "wayland" {
-            eprintln!("critters: no Wayland compositor with layer-shell here");
+            eprintln!("clamoebar: no Wayland compositor with layer-shell here");
             std::process::exit(1);
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -181,9 +190,9 @@ fn main() {
             let demo_tx = tx.clone();
             std::thread::spawn(move || demo(move |v| drop(demo_tx.send(x11::Msg::Hook(v)))));
         }
-        eprintln!("critters: X11 overlay, listening on 127.0.0.1:{port}");
-        if let Err(e) = x11::run(cfg, world, open_cmd, env_num("CRITTERS_SCALE", 1).clamp(1, 4), std::env::var("CRITTERS_FREE").is_err(), tx, rx) {
-            eprintln!("critters: {e}");
+        eprintln!("clamoebar: X11 overlay, listening on 127.0.0.1:{port}");
+        if let Err(e) = x11::run(cfg, world, open_cmd, env_num("CLAMOEBAR_SCALE", 1).clamp(1, 4), setting("CLAMOEBAR_FREE").is_none(), tx, rx) {
+            eprintln!("clamoebar: {e}");
             std::process::exit(1);
         }
         return;
@@ -195,12 +204,12 @@ fn main() {
     WaylandSource::new(conn.clone(), event_queue).insert(handle.clone()).expect("wayland source");
 
     let compositor = CompositorState::bind(&globals, &qh).expect("wl_compositor missing");
-    let layer_shell = LayerShell::bind(&globals, &qh).expect("this compositor has no layer-shell; critters needs it");
+    let layer_shell = LayerShell::bind(&globals, &qh).expect("this compositor has no layer-shell; clamoebar needs it");
     let shm = Shm::bind(&globals, &qh).expect("wl_shm missing");
     let activation = ActivationState::bind(&globals, &qh).ok();
 
     let surface = compositor.create_surface(&qh);
-    let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("critters"), None);
+    let layer = layer_shell.create_layer_surface(&qh, surface, Layer::Overlay, Some("clamoebar"), None);
     layer.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
     layer.set_size(0, 0);
     // -1: cover the whole screen, panel included, so creatures can sit in the bar.
@@ -262,7 +271,7 @@ fn main() {
     };
 
     app.scene.only_show = only_show();
-    eprintln!("critters: layer-shell overlay, listening on 127.0.0.1:{port}");
+    eprintln!("clamoebar: layer-shell overlay, listening on 127.0.0.1:{port}");
     while !app.exit {
         event_loop.dispatch(None, &mut app).expect("dispatch");
     }
@@ -303,7 +312,7 @@ const MAX_EVENT: u64 = 64 << 20;
 /// Read POSTed hook JSON and forward it. Always answers 200 with an empty body,
 /// which Claude Code treats as "no opinion": the action proceeds.
 fn serve(server: tiny_http::Server, send: impl Fn(Value)) {
-    let log = env_num("CRITTERS_LOG", 0) == 1;
+    let log = env_num("CLAMOEBAR_LOG", 0) == 1;
     for mut req in server.incoming_requests() {
         // Browsers always say where a POST comes from, and curl never does. So
         // no website can send us made-up events.
@@ -316,16 +325,17 @@ fn serve(server: tiny_http::Server, send: impl Fn(Value)) {
             let _ = req.as_reader().take(MAX_EVENT).read_to_string(&mut body);
             if let Ok(mut v) = serde_json::from_str::<Value>(&body) {
                 // Where the session runs ("cli", "claude-vscode", "claude-desktop"), from the hook's environment.
-                let host = req.headers().iter().find(|h| h.field.equiv("X-Critters-Host"));
+                // Sessions from before the new name still send the old header.
+                let host = req.headers().iter().find(|h| h.field.equiv("X-Clamoebar-Host") || h.field.equiv("X-Critters-Host"));
                 if let (Some(h), Some(o)) = (host, v.as_object_mut()) {
-                    o.insert("critters_host".into(), json!(h.value.as_str()));
+                    o.insert("clamoebar_host".into(), json!(h.value.as_str()));
                 }
                 if log {
                     // Never the prompt or tool input, only what drives the state.
                     let f = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("-").to_string();
                     eprintln!(
                         "{} session={:.8} host={} agent={:.8} tool={} type={} source={} cwd={}",
-                        f("hook_event_name"), f("session_id"), f("critters_host"), f("agent_id"),
+                        f("hook_event_name"), f("session_id"), f("clamoebar_host"), f("agent_id"),
                         f("tool_name"), f("notification_type"), f("source"), f("cwd"),
                     );
                 }
@@ -453,7 +463,7 @@ impl App {
             Some(i) => i,
             None if self.bufs.len() < 3 => {
                 let Ok((buffer, canvas)) = self.pool.create_buffer(pw, ph, pw * 4, wl_shm::Format::Argb8888) else {
-                    eprintln!("critters: could not allocate a {pw}x{ph} buffer");
+                    eprintln!("clamoebar: could not allocate a {pw}x{ph} buffer");
                     return;
                 };
                 canvas.fill(0);
@@ -506,8 +516,8 @@ impl App {
                 let Some(target) = cosmic::Target::of(&host, &transcript) else { return };
                 match cosmic::focus(&target) {
                     Ok(true) => {}
-                    Ok(false) => eprintln!("critters: not clear which window that session is in"),
-                    Err(e) => eprintln!("critters: cannot bring up its window: {e}"),
+                    Ok(false) => eprintln!("clamoebar: not clear which window that session is in"),
+                    Err(e) => eprintln!("clamoebar: cannot bring up its window: {e}"),
                 }
             });
         } else {
@@ -519,8 +529,11 @@ impl App {
 /// Run the click command for a session. `raised`: its window is already up.
 fn spawn_open(open_cmd: &str, s: &state::Session, raised: bool, token: Option<String>) {
     let mut cmd = std::process::Command::new("sh");
-    cmd.arg("-c").arg(open_cmd).arg("critters").arg(&s.cwd).arg(&s.id);
-    cmd.env("CRITTERS_HOST", &s.host).env("CRITTERS_RAISED", if raised { "1" } else { "0" });
+    cmd.arg("-c").arg(open_cmd).arg("clamoebar").arg(&s.cwd).arg(&s.id);
+    // The old names too, for click commands written for critters.
+    for old_or_new in ["CLAMOEBAR", "CRITTERS"] {
+        cmd.env(format!("{old_or_new}_HOST"), &s.host).env(format!("{old_or_new}_RAISED"), if raised { "1" } else { "0" });
+    }
     if let Some(t) = token {
         cmd.env("XDG_ACTIVATION_TOKEN", &t).env("DESKTOP_STARTUP_ID", &t);
     }
@@ -529,7 +542,7 @@ fn spawn_open(open_cmd: &str, s: &state::Session, raised: bool, token: Option<St
         Ok(mut child) => {
             std::thread::spawn(move || child.wait());
         }
-        Err(e) => eprintln!("critters: open failed: {e}"),
+        Err(e) => eprintln!("clamoebar: open failed: {e}"),
     }
 }
 
@@ -703,7 +716,7 @@ impl PointerHandler for App {
                             (Some(act), Some(seat)) => act.request_token(
                                 qh,
                                 RequestData {
-                                    app_id: Some("critters".into()),
+                                    app_id: Some("clamoebar".into()),
                                     seat_and_serial: Some((seat.clone(), serial)),
                                     surface: Some(self.layer.wl_surface().clone()),
                                     udata: id,
@@ -779,10 +792,10 @@ mod tests {
         (sc, world, t0)
     }
 
-    /// Pictures of the ways to get around. CRITTERS_SHEET=DIR cargo test sheet
+    /// Pictures of the ways to get around. CLAMOEBAR_SHEET=DIR cargo test sheet
     #[test]
     fn sheet() {
-        let Ok(dir) = std::env::var("CRITTERS_SHEET") else { return };
+        let Ok(dir) = std::env::var("CLAMOEBAR_SHEET") else { return };
         let (w, h) = (300, 120);
         let picture = |sc: &Scene, name: String| {
             let mut buf = vec![0u8; (w * h * 4) as usize];
@@ -798,7 +811,7 @@ mod tests {
             sc.force_trip("a", travel::Trip::Walk, x);
             for _ in 0..200 {
                 sc.step(&mut world, t0, 0.1);
-                if sc.critters[0].id.is_empty() {
+                if sc.amoebas[0].id.is_empty() {
                     break;
                 }
             }
@@ -910,6 +923,22 @@ mod tests {
 
     #[test]
     fn server_forwards_posted_json() {
+        server_forwards("X-Clamoebar-Host: cli");
+        // From hooks installed before the new name.
+        server_forwards("X-Critters-Host: cli");
+    }
+
+    #[test]
+    fn old_setting_names_still_work() {
+        let get = |env: &[(&str, &str)], name: &str| setting_from(name, |n| env.iter().find(|e| e.0 == n).map(|e| e.1.to_string()));
+        let old = ("CRITTERS_BAR_H", "40");
+        let new = ("CLAMOEBAR_BAR_H", "48");
+        assert_eq!(get(&[old], "CLAMOEBAR_BAR_H").as_deref(), Some("40"));
+        assert_eq!(get(&[old, new], "CLAMOEBAR_BAR_H").as_deref(), Some("48"), "the new name wins");
+        assert_eq!(get(&[old], "CLAMOEBAR_BAR_R"), None);
+    }
+
+    fn server_forwards(header: &str) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let addr = server.server_addr().to_ip().unwrap();
         let (tx, rx) = super::calloop::channel::channel();
@@ -923,10 +952,10 @@ mod tests {
             .unwrap();
         assert_eq!(code.stdout, b"403");
         // A big one gets through whole.
-        let big = std::env::temp_dir().join(format!("critters-big-{}.json", std::process::id()));
+        let big = std::env::temp_dir().join(format!("clamoebar-big-{}.json", std::process::id()));
         std::fs::write(&big, json!({"session_id": "x", "hook_event_name": "Stop", "tool_response": "x".repeat(5 << 20)}).to_string()).unwrap();
         let status = std::process::Command::new("curl")
-            .args(["-s", "-m", "5", "-o", "/dev/null", "-H", "Content-Type: application/json"])
+            .args(["-s", "-m", "5", "-o", "/dev/null", "-H", "Content-Type: application/json", "-H", header])
             .args(["--data-binary", &format!("@{}", big.display())])
             .arg(format!("http://{addr}/hook"))
             .status()
@@ -943,6 +972,8 @@ mod tests {
             .unwrap();
         let mut got = None;
         el.dispatch(std::time::Duration::from_secs(2), &mut got).unwrap();
-        assert_eq!(got.unwrap()["hook_event_name"], "Stop");
+        let got = got.unwrap();
+        assert_eq!(got["hook_event_name"], "Stop");
+        assert_eq!(got["clamoebar_host"], "cli", "from {header}");
     }
 }
