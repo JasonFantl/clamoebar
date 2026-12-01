@@ -1,0 +1,51 @@
+# Push a tag like v0.2.0, matching the version in Cargo.toml, to build and
+# publish a release that install.sh can download.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-latest }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check that the tag matches the version
+        run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)" = "$GITHUB_REF_NAME"
+      - run: rustup update stable && rustup default stable && rustup target add "$ARCH-unknown-linux-musl"
+      # Self-contained, so it runs on any distribution, however old.
+      - run: cargo test --release --locked --target "$ARCH-unknown-linux-musl"
+      - run: cargo build --release --locked --target "$ARCH-unknown-linux-musl"
+      - name: Package
+        run: |
+          mkdir critters-package
+          mkdir critters-package/critters
+          cp "target/$ARCH-unknown-linux-musl/release/critters" install-hooks.py critters.desktop LICENSE critters-package/critters/
+          name="critters-$ARCH-linux.tar.gz"
+          tar -C critters-package --owner=0 --group=0 --numeric-owner -czf "$name" critters
+          sha256sum "$name" > "$name.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: critters-${{ matrix.arch }}
+          path: critters-*.tar.gz*
+          if-no-files-found: error
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" critters-*.tar.gz* --repo "$GITHUB_REPOSITORY" --title "critters $GITHUB_REF_NAME" --generate-notes

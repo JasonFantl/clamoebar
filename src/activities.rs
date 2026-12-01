@@ -619,6 +619,7 @@ impl Act {
         }
     }
 
+    #[cfg(test)]
     pub fn name(self) -> &'static str {
         match self {
             Bat => "BAT",
@@ -1670,7 +1671,8 @@ pub enum Show {
 
 /// For long stretches of work.
 pub const BIG_SHOWS: &[Show] = &[Show::Lap, Show::Banner, Show::Fireworks, Show::Knock, Show::Confetti];
-/// All of them, for previews and tests.
+/// All of them.
+#[cfg(test)]
 pub const SHOWS: &[Show] = &[Show::Peek, Show::Lap, Show::Banner, Show::Fireworks, Show::Knock, Show::Confetti];
 
 impl Show {

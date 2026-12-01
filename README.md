@@ -49,28 +49,28 @@ There are 143:
 ## Install
 
 For Linux with GNOME. It also has an untested mode for other Wayland desktops
-that support layer-shell. You need [Rust](https://rustup.rs), Python 3 and curl.
+that support layer-shell. Needs Python 3 and curl, but not root. The download
+is self-contained, for x86_64 and ARM64.
 
 ```sh
-git clone https://github.com/JasonFantl/critters && cd critters
-cargo build --release
-install -Dm755 target/release/critters ~/.local/bin/critters
-python3 install-hooks.py    # adds hooks to ~/.claude/settings.json, after a backup
-~/.local/bin/critters &
+curl -fsSL https://raw.githubusercontent.com/JasonFantl/critters/main/install.sh | bash
 ```
 
-Then restart your Claude Code sessions. To try it with made-up sessions, run
-`critters --demo` while it is not already running.
+This adds hooks to `~/.claude/settings.json` (after a backup), starts critters,
+and starts it again whenever you log in. Then restart your Claude Code sessions.
 
-To start it when you log in:
+To build it yourself with [Rust](https://rustup.rs), clone the repo and run
+`./install.sh --build`.
+
+To remove everything:
 
 ```sh
-mkdir -p ~/.config/autostart
-sed "s|^Exec=.*|Exec=$HOME/.local/bin/critters|" critters.desktop > ~/.config/autostart/critters.desktop
+curl -fsSL https://raw.githubusercontent.com/JasonFantl/critters/main/install.sh | bash -s -- --uninstall
 ```
 
-To remove the hooks, run `python3 install-hooks.py --remove`. Settings are
-environment variables, listed at the top of [src/main.rs](src/main.rs).
+Settings are environment variables, listed at the top of
+[src/main.rs](src/main.rs). For example, `CRITTERS_FPS=15` uses a little less
+CPU than the usual 20.
 
 ## Privacy
 
@@ -81,3 +81,7 @@ uses accessibility information to find the clock and icons, without reading
 their text. It saves nothing.
 
 Not made by or affiliated with Anthropic.
+
+## License
+
+[MIT](LICENSE)

@@ -5,10 +5,11 @@ Claude Code session reports, including the VS Code extension's).
 Keeps every hook you already have, makes a backup first, and is safe to run
 twice. Run with --remove to take the critters hooks back out.
 """
-import json, shutil, sys, time
+import json, re, shutil, sys, time
 from pathlib import Path
 
 PORT = 7357
+BACKUP, KEEP = "settings.json.bak-", 3
 EVENTS = [
     "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
     "PostToolUseFailure", "PermissionRequest", "PermissionDenied",
@@ -34,11 +35,11 @@ def is_ours(group):
 
 def main():
     path = Path.home() / ".claude" / "settings.json"
-    settings = json.loads(path.read_text()) if path.exists() else {}
-    if path.exists():
-        backup = path.with_name(f"settings.json.bak-{int(time.time())}")
-        shutil.copy2(path, backup)
-        print(f"backup: {backup}")
+    try:
+        settings = json.loads(path.read_text()) if path.exists() else {}
+    except ValueError as e:
+        sys.exit(f"critters: {path} is not valid JSON, so it was left alone. Please fix it first. ({e})")
+    before = json.dumps(settings)
 
     hooks = settings.setdefault("hooks", {})
     remove = "--remove" in sys.argv
@@ -51,7 +52,19 @@ def main():
         else:
             hooks.pop(event, None)
     if not hooks:
-        settings.pop("hooks")
+        settings.pop("hooks", None)
+
+    if json.dumps(settings) == before:
+        print(f"nothing to change in {path}")
+        return
+    if path.exists():
+        backup = path.with_name(f"{BACKUP}{int(time.time())}")
+        shutil.copy2(path, backup)
+        print(f"backup: {backup}")
+        # Keep our newest few. Only ones named just like ours.
+        ours = [p for p in path.parent.iterdir() if re.fullmatch(re.escape(BACKUP) + r"\d{10}", p.name)]
+        for old in sorted(ours)[:-KEEP]:
+            old.unlink()
 
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(settings, indent=2) + "\n")

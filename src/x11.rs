@@ -136,7 +136,7 @@ pub fn run(cfg: Config, world: World, open_cmd: String, scale: i32, find_items: 
     let log = crate::env_num("CRITTERS_LOG", 0) == 1;
     let mut logged = std::collections::HashMap::new();
     let mut logged_group = None;
-    let frame = Duration::from_millis(FRAME_MS);
+    let fps = crate::fps();
     let mut last = Instant::now();
     let mut next = last;
     let mut remap = Some(last + REMAP);
@@ -163,7 +163,7 @@ pub fn run(cfg: Config, world: World, open_cmd: String, scale: i32, find_items: 
                     Msg::Gone(e) => return Err(format!("lost the X connection: {e}").into()),
                 };
                 if wake {
-                    next = next.min(last + frame);
+                    next = next.min(last + o.scene.frame(fps));
                 }
                 if Instant::now() < next {
                     continue;
@@ -205,7 +205,7 @@ pub fn run(cfg: Config, world: World, open_cmd: String, scale: i32, find_items: 
         }
         next = now
             + match o.scene.pace(&o.world) {
-                Pace::Fast => frame,
+                Pace::Fast => o.scene.frame(fps),
                 Pace::Wait(secs) => Duration::from_secs_f32(secs.clamp(FRAME_MS as f32 / 1000.0, 3.0)),
             };
     }

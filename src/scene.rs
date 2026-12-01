@@ -20,7 +20,7 @@ use crate::space::{self, hull, overlaps, Span};
 use crate::travel::{self, Trip};
 use crate::state::{short_duration, Fanfare, Session, Status, World};
 use std::f32::consts::PI;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const FRAME_MS: u64 = 33;
 pub const GREEN: u32 = 0xFF3DDC84;
@@ -1011,6 +1011,7 @@ impl Scene {
     /// Start a specific activity now (for previews and tests).
     /// Set what a blob's subagents are doing together, for previews:
     /// 0 wander, 1 leash, 2 train, 3 scatter, 4 pyramid.
+    #[cfg(test)]
     pub fn force_kid_mode(&mut self, id: &str, mode: u8) {
         if let Some(c) = self.critters.iter_mut().find(|c| c.id == id) {
             c.kid_mode = [KidMode::Wander, KidMode::Leash, KidMode::Train, KidMode::Scatter, KidMode::Pyramid][mode as usize % 5];
@@ -1042,6 +1043,7 @@ impl Scene {
         }
     }
 
+    #[cfg(test)]
     pub fn force_act(&mut self, id: &str, act: Act, face: f32, seed: f32) {
         if let Some(c) = self.critters.iter_mut().find(|c| c.id == id) {
             let span = (c.x, c.x);
@@ -1051,6 +1053,7 @@ impl Scene {
     }
 
     /// Put on a specific show now (for previews), ending back where it started.
+    #[cfg(test)]
     pub fn force_show(&mut self, id: &str, kind: Show, text: &str) {
         let bar = self.bar_ground();
         let r_bar = self.cfg.r_bar;
@@ -1063,6 +1066,7 @@ impl Scene {
     }
 
     /// Start a specific group activity now (for previews and tests).
+    #[cfg(test)]
     pub fn force_group(&mut self, kind: Group, members: Vec<String>) {
         let homes = members.iter().map(|id| self.critters.iter().find(|c| c.id == *id).map_or(0.0, |c| c.x)).collect();
         self.group = Some(GroupRun { kind, members, homes, span: (0.0, 0.0), gathering: None, ending: None, t: 0.0, seed: 0.4 });
@@ -1713,6 +1717,13 @@ impl Scene {
         (changed, gone)
     }
 
+    /// How long a frame lasts while something is moving. Things in the bar move
+    /// a couple of pixels at a time. Shows cross the whole screen, briefly.
+    pub fn frame(&self, fps: u32) -> Duration {
+        let show = self.critters.iter().any(|c| c.show.is_some());
+        Duration::from_millis(1000 / u64::from(if show { fps.max(30) } else { fps }))
+    }
+
     pub fn pace(&self, world: &World) -> Pace {
         let mut wait: f32 = 3.0;
         for c in &self.critters {
@@ -2318,6 +2329,17 @@ mod tests {
             assert!((sc.critters[0].scale - last).abs() < 0.12, "snapped back");
             last = sc.critters[0].scale;
         }
+    }
+
+    #[test]
+    fn shows_are_smoother_than_the_bar() {
+        let (mut sc, mut w) = (scene(), World::default());
+        w.apply(&ev("UserPromptSubmit", json!({})), Instant::now());
+        run(&mut sc, &mut w, 0.5);
+        assert_eq!(sc.frame(20).as_millis(), 50);
+        sc.force_show("a", Show::Peek, "DONE");
+        assert_eq!(sc.frame(20).as_millis(), 33);
+        assert_eq!(sc.frame(60).as_millis(), 16);
     }
 
     #[test]

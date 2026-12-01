@@ -5,8 +5,6 @@
 //!
 //!   critters                 run the overlay and listen for hook events on 127.0.0.1:7357
 //!   critters --demo          same, plus fake sessions acting out every state
-//!   critters --mock F        render a fake desktop with blobs to a PPM image and exit
-//!   critters --frames DIR    render an animation of one session's life as PPM frames and exit
 //!
 //! Environment:
 //!   CRITTERS_PORT    listening port (default 7357)
@@ -21,6 +19,8 @@
 //!   CRITTERS_STAY    1 = same as CRITTERS_SHOWS=0
 //!   CRITTERS_SOCIAL  average seconds between group activities (default 45)
 //!   CRITTERS_SHOWS   0 = never leave the bar, not even for a moment on finishing
+//!   CRITTERS_FPS     frames a second in the bar, 5 to 60 (default 20). Shows always get
+//!                    at least 30. This is most of the CPU use, mainly in the compositor
 //!   CRITTERS_SHOW    always this big show: lap, banner, fireworks, knock or confetti
 //!   CRITTERS_LONG    seconds of work that earn a big show instead of a quick peek (default 120)
 //!   CRITTERS_NAG     seconds a prompt waits before its blob knocks on the screen (default 0: never)
@@ -97,6 +97,11 @@ fn env_num<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
+/// How smooth the bar is. GNOME's share of the work goes with it.
+fn fps() -> u32 {
+    env_num("CRITTERS_FPS", 20).clamp(5, 60)
+}
+
 /// CRITTERS_SHOW=fireworks: any part of a show's name.
 fn only_show() -> Option<activities::Show> {
     let want = std::env::var("CRITTERS_SHOW").ok().filter(|w| !w.is_empty())?.to_uppercase();
@@ -140,41 +145,6 @@ fn main() {
     };
     let demo_mode = args.iter().any(|a| a == "--demo");
     let sleep_after = if demo_mode { 25 } else { env_num("CRITTERS_SLEEP", 180u64) };
-
-    if let Some(i) = args.iter().position(|a| a == "--mock") {
-        let path = args.get(i + 1).map(String::as_str).unwrap_or("mock.ppm");
-        mock(path, cfg);
-        return;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--catalog") {
-        catalog(args.get(i + 1).map(String::as_str).unwrap_or("catalog"));
-        return;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--shows") {
-        shows(args.get(i + 1).map(String::as_str).unwrap_or("shows"));
-        return;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--reel") {
-        reel(args.get(i + 1).map(String::as_str).unwrap_or("reel"));
-        return;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--kids") {
-        kids(args.get(i + 1).map(String::as_str).unwrap_or("kids"));
-        return;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--tour") {
-        tour(args.get(i + 1).map(String::as_str).unwrap_or("tour"));
-        return;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--frames") {
-        let dir = args.get(i + 1).map(String::as_str).unwrap_or("frames");
-        if args.iter().any(|a| a == "--stage") {
-            stage(dir);
-        } else {
-            frames(dir);
-        }
-        return;
-    }
 
     // Bind the port first: a second copy should fail loudly, not draw twice.
     let port: u16 = env_num("CRITTERS_PORT", 7357);
@@ -281,6 +251,7 @@ fn main() {
         world,
         transcripts: Default::default(),
         scene: Scene::new(cfg),
+        fps: fps(),
         last_damage: vec![],
         dirty: true,
         full_damage: true,
@@ -319,7 +290,7 @@ fn on_timer(_: Instant, _: &mut (), app: &mut App) -> TimeoutAction {
     }
     app.draw();
     TimeoutAction::ToDuration(match app.scene.pace(&app.world) {
-        Pace::Fast => Duration::from_millis(FRAME_MS),
+        Pace::Fast => app.scene.frame(app.fps),
         Pace::Wait(secs) => Duration::from_secs_f32(secs.clamp(FRAME_MS as f32 / 1000.0, 3.0)),
     })
 }
@@ -451,6 +422,7 @@ struct App {
     world: World,
     transcripts: transcript::Watcher,
     scene: Scene,
+    fps: u32,
     last_damage: Vec<Rect>,
     dirty: bool,
     full_damage: bool,
@@ -594,6 +566,7 @@ impl Paint for Canvas<'_> {
     }
 }
 
+#[cfg(test)]
 fn write_ppm(path: &str, buf: &[u8], w: i32, h: i32) {
     let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
     for p in buf.chunks_exact(4) {
@@ -602,6 +575,7 @@ fn write_ppm(path: &str, buf: &[u8], w: i32, h: i32) {
     std::fs::write(path, out).expect("write image");
 }
 
+#[cfg(test)]
 fn session_event(id: &str, dir: &str, name: &str, extra: Value) -> Value {
     let mut v = json!({"session_id": id, "cwd": dir, "hook_event_name": name});
     if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
@@ -611,507 +585,10 @@ fn session_event(id: &str, dir: &str, name: &str, extra: Value) -> Value {
 }
 
 /// Paint a backdrop: dark panel on top, light desktop below.
+#[cfg(test)]
 fn backdrop(c: &mut Canvas, w: i32, h: i32, bar_h: i32) {
     c.rect(0, 0, w, h, 0xFFE9ECF1);
     c.rect(0, 0, w, bar_h, 0xFF1B1D22);
-}
-
-/// Every activity, sampled at a few moments, one PPM per frame:
-/// DIR/<index>_<name>_<k>.ppm, plus DIR/names.txt.
-fn catalog(dir: &str) {
-    use activities::{Mood, ALL, GROUPS};
-    std::fs::create_dir_all(dir).expect("catalog dir");
-    let (w, h, s, bar_h) = (150, 130, 2, 44);
-    let cfg = || Config { bar_h, cell_bar: 2, cell_out: 3, free: vec![(0.22, 1.0)], packed: true, r_bar: 13.0, r_out: 26.0, social: 1.0e9, shows: true };
-    let samples = 6;
-    let mut names = String::new();
-    let mut buf = vec![0u8; (w * s * h * s * 4) as usize];
-    let render = |sc: &Scene, path: String, buf: &mut Vec<u8>| {
-        let mut c = Canvas { buf, w: w * s, h: h * s, s };
-        backdrop(&mut c, w, h, bar_h);
-        sc.draw(&mut c);
-        write_ppm(&path, buf, w * s, h * s);
-    };
-    for (i, &act) in ALL.iter().enumerate() {
-        // Show each activity in the state it suits best.
-        let event = if act.weight(Mood::Working) >= act.weight(Mood::Relaxed).max(act.weight(Mood::Impatient)) {
-            "UserPromptSubmit"
-        } else if act.weight(Mood::Impatient) > act.weight(Mood::Relaxed) {
-            "PermissionRequest"
-        } else {
-            "Stop"
-        };
-        let mut sc = Scene::new(cfg());
-        sc.w = w;
-        sc.h = h;
-        let mut world = World::default();
-        let t0 = Instant::now();
-        world.apply(&session_event("a", "/w/parser", event, json!({})), t0);
-        world.sessions[0].acked = true;
-        sc.step(&mut world, t0, 0.0);
-        sc.force_act("a", act, 1.0, 0.37);
-        let dur = act.duration();
-        let dt = 1.0 / 30.0;
-        let mut t = 0.0;
-        let mut k = 0;
-        while k < samples {
-            let at = (k as f32 + 0.5) / samples as f32 * dur;
-            while t < at {
-                sc.step(&mut world, t0, dt);
-                t += dt;
-            }
-            render(&sc, format!("{dir}/{i:02}_{k}.ppm"), &mut buf);
-            k += 1;
-        }
-        names.push_str(&format!("{i:02} {}\n", act.name()));
-    }
-    for (j, &g) in GROUPS.iter().enumerate() {
-        let i = ALL.len() + j;
-        let mut sc = Scene::new(cfg());
-        sc.w = w;
-        sc.h = h;
-        let mut world = World::default();
-        let t0 = Instant::now();
-        let ids = ["a", "b", "c"];
-        let n = if g.pair() { 2 } else { 3 };
-        for (k, id) in ids.iter().take(n).enumerate() {
-            world.apply(&session_event(id, ["/w/parser", "/w/site", "/w/notes"][k], "UserPromptSubmit", json!({})), t0);
-        }
-        sc.cfg.free = vec![(if n == 2 { 0.12 } else { 0.0 }, 1.0)];
-        sc.cfg.r_bar = 11.0;
-        sc.step(&mut world, t0, 0.0);
-        sc.force_group(g, ids.iter().take(n).map(|s| s.to_string()).collect());
-        let dur = g.duration();
-        let dt = 1.0 / 30.0;
-        let mut t = 0.0;
-        for k in 0..samples {
-            let at = (k as f32 + 0.5) / samples as f32 * dur;
-            while t < at {
-                sc.step(&mut world, t0, dt);
-                t += dt;
-            }
-            render(&sc, format!("{dir}/{i:02}_{k}.ppm"), &mut buf);
-        }
-        names.push_str(&format!("{i:02} {} (GROUP)\n", g.name()));
-    }
-    std::fs::write(format!("{dir}/names.txt"), names).expect("names");
-    eprintln!("critters: wrote catalog to {dir}");
-}
-
-/// Every screen-wide show, one after another, on a small fake desktop.
-fn shows(dir: &str) {
-    use activities::SHOWS;
-    std::fs::create_dir_all(dir).expect("shows dir");
-    let (w, h, s, bar_h) = (480, 270, 2, 32);
-    let cfg = Config { bar_h, cell_bar: 2, cell_out: 3, free: vec![(0.55, 1.0)], packed: true, r_bar: 9.0, r_out: 22.0, social: 1.0e9, shows: true };
-    let mut sc = Scene::new(cfg);
-    sc.w = w;
-    sc.h = h;
-    let mut world = World::default();
-    let t0 = Instant::now();
-    world.apply(&session_event("a", "/w/parser", "Stop", json!({})), t0);
-    world.apply(&session_event("b", "/w/site", "UserPromptSubmit", json!({})), t0);
-    world.sessions.iter_mut().for_each(|s| s.acked = true);
-    sc.step(&mut world, t0, 0.0);
-    let fps = 15.0;
-    let mut buf = vec![0u8; (w * s * h * s * 4) as usize];
-    let mut f = 0;
-    for &kind in SHOWS {
-        sc.force_show("a", kind, "DONE: PARSER");
-        let frames = ((kind.duration() + 1.2) * fps) as i32;
-        for _ in 0..frames {
-            for _ in 0..2 {
-                sc.step(&mut world, t0, 1.0 / fps / 2.0);
-            }
-            let mut c = Canvas { buf: &mut buf, w: w * s, h: h * s, s };
-            backdrop(&mut c, w, h, bar_h);
-            // A window, so it reads as a desktop.
-            c.rect(40, 60, 300, 180, 0xFFF7F8FA);
-            c.rect(40, 60, 300, 14, 0xFFD8DEE9);
-            for k in 0..8 {
-                c.rect(54, 86 + k * 18, 120 + (k * 53 % 140), 6, 0xFFD5DAE1);
-            }
-            sc.draw(&mut c);
-            scene::text(&mut c, kind.name(), 8, h - 14, 2, 0xFF5C6370);
-            write_ppm(&format!("{dir}/f{f:04}.ppm"), &buf, w * s, h * s);
-            f += 1;
-        }
-    }
-    eprintln!("critters: wrote {f} frames to {dir}");
-}
-
-/// A stretch of ordinary life in the bar: four blobs in different states,
-/// picking their own activities, with group activities switched on often.
-fn tour(dir: &str) {
-    std::fs::create_dir_all(dir).expect("tour dir");
-    let (w, h, s, bar_h) = (340, 150, 2, 40);
-    let cfg = Config { bar_h, cell_bar: 2, cell_out: 3, free: vec![(0.12, 1.0)], packed: true, r_bar: 11.0, r_out: 26.0, social: 9.0, shows: true };
-    let mut sc = Scene::new(cfg);
-    sc.w = w;
-    sc.h = h;
-    let mut world = World::default();
-    let t0 = Instant::now();
-    let who = [("a", "/w/parser", "UserPromptSubmit"), ("b", "/w/site", "UserPromptSubmit"), ("c", "/w/notes", "Stop"), ("d", "/w/infra", "UserPromptSubmit"), ("e", "/w/old", "Stop")];
-    for (id, d, e) in who {
-        world.apply(&session_event(id, d, e, json!({})), t0);
-    }
-    // One finished long ago and was left alone: it sleeps.
-    world.sessions[4].status = state::Status::Asleep;
-    for s in world.sessions.iter_mut() {
-        s.acked = true;
-    }
-    let fps = 15.0;
-    let n = (48.0 * fps) as i32;
-    let mut buf = vec![0u8; (w * s * h * s * 4) as usize];
-    for f in 0..n {
-        let t = f as f32 / fps;
-        let now = t0 + Duration::from_secs_f32(t);
-        if f % 20 == 0 {
-            world.apply(&session_event("a", "/w/parser", "PreToolUse", json!({})), now);
-        }
-        if f == (14.0 * fps) as i32 {
-            world.apply(&session_event("b", "/w/site", "SubagentStart", json!({"agent_id": "k1"})), now);
-            world.apply(&session_event("b", "/w/site", "SubagentStart", json!({"agent_id": "k2"})), now);
-        }
-        if f == (26.0 * fps) as i32 {
-            world.apply(&session_event("b", "/w/site", "SubagentStop", json!({"agent_id": "k1"})), now);
-            world.apply(&session_event("b", "/w/site", "SubagentStop", json!({"agent_id": "k2"})), now);
-        }
-        if f == (30.0 * fps) as i32 {
-            world.apply(&session_event("d", "/w/infra", "PermissionRequest", json!({})), now);
-            world.sessions.iter_mut().for_each(|s| s.acked = true);
-        }
-        for _ in 0..2 {
-            sc.step(&mut world, now, 1.0 / fps / 2.0);
-        }
-        let mut c = Canvas { buf: &mut buf, w: w * s, h: h * s, s };
-        backdrop(&mut c, w, h, bar_h);
-        sc.draw(&mut c);
-        write_ppm(&format!("{dir}/f{f:04}.ppm"), &buf, w * s, h * s);
-    }
-    eprintln!("critters: wrote {n} frames to {dir}");
-}
-
-/// Some of the longer activities and group acts back to back, on a small
-/// desktop with room under the bar for the ones that go down into the screen.
-fn reel(dir: &str) {
-    use activities::{Act, Group};
-    std::fs::create_dir_all(dir).expect("reel dir");
-    let (w, h, s, bar_h) = (400, 225, 2, 32);
-    let cfg = Config { bar_h, cell_bar: 2, cell_out: 3, free: vec![(0.3, 1.0)], packed: true, r_bar: 9.0, r_out: 22.0, social: 1.0e9, shows: true };
-    let mut sc = Scene::new(cfg);
-    sc.w = w;
-    sc.h = h;
-    let mut world = World::default();
-    let t0 = Instant::now();
-    let ids = ["a", "b", "c", "d"];
-    for (k, id) in ids.iter().enumerate() {
-        world.apply(&session_event(id, ["/w/parser", "/w/site", "/w/notes", "/w/infra"][k], "UserPromptSubmit", json!({})), t0);
-    }
-    for s in world.sessions.iter_mut() {
-        s.acked = true;
-    }
-    for s in world.sessions.iter_mut().skip(1) {
-        s.status = state::Status::Asleep;
-    }
-    enum Item {
-        Solo(Act),
-        Together(Group),
-    }
-    let items = [
-        Item::Solo(Act::Tree),
-        Item::Solo(Act::Treasure),
-        Item::Solo(Act::Snowman),
-        Item::Solo(Act::Rocket),
-        Item::Solo(Act::Mitosis),
-        Item::Solo(Act::Kite),
-        Item::Together(Group::Campfire),
-        Item::Together(Group::Tag),
-        Item::Together(Group::Merge),
-        Item::Together(Group::Dominoes),
-    ];
-    let fps = 10.0;
-    let mut buf = vec![0u8; (w * s * h * s * 4) as usize];
-    let mut f = 0;
-    let mut now = t0;
-    // Let everyone arrive in the bar and settle first.
-    for _ in 0..90 {
-        sc.step(&mut world, now, 1.0 / 30.0);
-        now += Duration::from_secs_f32(1.0 / 30.0);
-    }
-    for item in &items {
-        let (name, dur) = match item {
-            Item::Solo(a) => (a.name(), a.duration()),
-            Item::Together(g) => (g.name(), g.duration()),
-        };
-        match item {
-            Item::Solo(a) => sc.force_act("a", *a, 1.0, 0.37),
-            Item::Together(g) => {
-                for s in world.sessions.iter_mut() {
-                    s.status = state::Status::Working;
-                }
-                let members: Vec<String> = if g.pair() { vec!["a".into(), "b".into()] } else { ids.iter().map(|s| s.to_string()).collect() };
-                sc.force_group(*g, members);
-            }
-        }
-        let frames = ((dur + 0.6) * fps) as i32;
-        for _ in 0..frames {
-            for _ in 0..3 {
-                sc.step(&mut world, now, 1.0 / fps / 3.0);
-            }
-            now += Duration::from_secs_f32(1.0 / fps);
-            let mut c = Canvas { buf: &mut buf, w: w * s, h: h * s, s };
-            backdrop(&mut c, w, h, bar_h);
-            c.rect(150, 70, 230, 140, 0xFFF7F8FA);
-            c.rect(150, 70, 230, 12, 0xFFD8DEE9);
-            for k in 0..6 {
-                c.rect(162, 94 + k * 18, 90 + (k * 53 % 110), 6, 0xFFD5DAE1);
-            }
-            sc.draw(&mut c);
-            scene::text(&mut c, name, 8, h - 14, 2, 0xFF5C6370);
-            write_ppm(&format!("{dir}/f{f:04}.ppm"), &buf, w * s, h * s);
-            f += 1;
-        }
-    }
-    eprintln!("critters: wrote {f} frames to {dir}");
-}
-
-/// One busy blob with four subagents, cycling through what they do together.
-fn kids(dir: &str) {
-    std::fs::create_dir_all(dir).expect("kids dir");
-    let (w, h, s, bar_h) = (300, 70, 3, 44);
-    let cfg = Config { bar_h, cell_bar: 2, cell_out: 3, free: vec![(0.5, 1.0)], packed: true, r_bar: 13.0, r_out: 26.0, social: 1.0e9, shows: true };
-    let mut sc = Scene::new(cfg);
-    sc.w = w;
-    sc.h = h;
-    let mut world = World::default();
-    let t0 = Instant::now();
-    world.apply(&session_event("a", "/w/parser", "UserPromptSubmit", json!({})), t0);
-    world.sessions[0].acked = true;
-    let fps = 15.0;
-    let n = (40.0 * fps) as i32;
-    let mut buf = vec![0u8; (w * s * h * s * 4) as usize];
-    let script = [(3.0, 1u8, "ON A LEASH"), (9.5, 2, "CHOO CHOO"), (17.0, 3, "SCATTER"), (20.5, 4, "PYRAMID"), (29.0, 0, "OFF ON ERRANDS")];
-    let mut caption = "";
-    for f in 0..n {
-        let t = f as f32 / fps;
-        let now = t0 + Duration::from_secs_f32(t);
-        for (k, id) in ["k1", "k2", "k3", "k4"].iter().enumerate() {
-            if f == (0.1 * fps) as i32 + k as i32 * 2 {
-                world.apply(&session_event("a", "/w/parser", "SubagentStart", json!({"agent_id": id})), now);
-            }
-        }
-        for &(at, mode, name) in &script {
-            if f == (at * fps) as i32 {
-                sc.force_kid_mode("a", mode);
-                caption = name;
-            }
-        }
-        for _ in 0..2 {
-            sc.step(&mut world, now, 1.0 / fps / 2.0);
-        }
-        let mut c = Canvas { buf: &mut buf, w: w * s, h: h * s, s };
-        backdrop(&mut c, w, h, bar_h);
-        sc.draw(&mut c);
-        scene::text(&mut c, caption, 6, h - 12, 2, 0xFF5C6370);
-        write_ppm(&format!("{dir}/f{f:04}.ppm"), &buf, w * s, h * s);
-    }
-    eprintln!("critters: wrote {n} frames to {dir}");
-}
-
-/// One working blob at full size on an empty stage, for judging the moves.
-/// The "bar" here is the whole stage, so the blob has room to jump.
-fn stage(dir: &str) {
-    std::fs::create_dir_all(dir).expect("frames dir");
-    let (w, h, s) = (380, 190, 2);
-    let cfg = Config { bar_h: h, cell_bar: 3, cell_out: 3, free: vec![(0.5, 1.0)], packed: true, r_bar: 26.0, r_out: 26.0, social: 1.0e9, shows: true };
-    let mut sc = Scene::new(cfg);
-    sc.w = w;
-    sc.h = h;
-    let mut world = World::default();
-    let t0 = Instant::now();
-    let ev = |name: &str, extra: Value| {
-        let mut v = json!({"session_id": "a", "cwd": "/w/parser", "hook_event_name": name});
-        if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
-            o.extend(e.clone());
-        }
-        v
-    };
-    world.apply(&ev("UserPromptSubmit", json!({})), t0);
-    let fps = 20.0;
-    let n = (19.0 * fps) as i32;
-    let mut script: Vec<(f32, &str, Value)> = vec![
-        (9.0, "SubagentStart", json!({"agent_id": "k1"})),
-        (9.6, "SubagentStart", json!({"agent_id": "k2"})),
-        (12.5, "SubagentStop", json!({"agent_id": "k2"})),
-        (13.6, "SubagentStop", json!({"agent_id": "k1"})),
-        (16.0, "Stop", json!({})),
-    ];
-    for k in 0..12 {
-        script.push((0.5 + k as f32 * 1.3, "PreToolUse", json!({"tool_name": "Read"})));
-    }
-    script.push((6.5, "PostToolUseFailure", json!({})));
-    script.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let mut next = 0;
-    let mut buf = vec![0u8; (w * s * h * s * 4) as usize];
-    for f in 0..n {
-        let t = f as f32 / fps;
-        let now = t0 + Duration::from_secs_f32(t);
-        while next < script.len() && script[next].0 <= t {
-            world.apply(&ev(script[next].1, script[next].2.clone()), now);
-            next += 1;
-        }
-        world.tick(now);
-        // The cursor wanders past near the end: eyes follow it.
-        sc.pointer = (t > 17.0).then(|| (40.0 + (t - 17.0) * 150.0, 60.0));
-        for _ in 0..3 {
-            sc.step(&mut world, now, 1.0 / fps / 3.0);
-        }
-        let mut c = Canvas { buf: &mut buf, w: w * s, h: h * s, s };
-        c.rect(0, 0, w, h, 0xFFE9ECF1);
-        c.rect(0, h - 3, w, 3, 0xFFB8BEC8);
-        if let Some((px, py)) = sc.pointer {
-            // A little arrow for the cursor.
-            for k in 0..6 {
-                c.rect(px as i32, py as i32 + k, k + 1, 1, 0xFF1C1A22);
-            }
-        }
-        sc.draw(&mut c);
-        write_ppm(&format!("{dir}/f{f:04}.ppm"), &buf, w * s, h * s);
-    }
-    eprintln!("critters: wrote {n} frames to {dir}");
-}
-
-/// One session's life, close up on the bar: it works, buds three subagents,
-/// takes them back one at a time, then finishes. Neighbors show the other states.
-fn frames(dir: &str) {
-    std::fs::create_dir_all(dir).expect("frames dir");
-    let (w, h, s) = (330, 84, 3);
-    let cfg = Config { bar_h: 32, cell_bar: 2, cell_out: 3, free: vec![(0.12, 1.0)], packed: true, r_bar: 9.0, r_out: 26.0, social: 1.0e9, shows: true };
-    // (bar blobs use the default panel size)
-    let mut sc = Scene::new(cfg);
-    sc.w = w;
-    sc.h = h;
-    let mut world = World::default();
-    let t0 = Instant::now();
-    let ev = |id: &str, dir: &str, name: &str, extra: Value| {
-        let mut v = json!({"session_id": id, "cwd": dir, "hook_event_name": name});
-        if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
-            o.extend(e.clone());
-        }
-        v
-    };
-    let a = ("a", "/w/parser");
-    world.apply(&ev(a.0, a.1, "UserPromptSubmit", json!({"prompt": "fix the failing parser tests"})), t0);
-    world.apply(&ev("b", "/w/website", "PermissionRequest", json!({})), t0);
-    world.apply(&ev("c", "/w/thesis", "Stop", json!({})), t0);
-    world.apply(&ev("d", "/w/dotfiles", "StopFailure", json!({})), t0);
-    world.apply(&ev("e", "/w/notes", "Stop", json!({})), t0);
-    for s in world.sessions.iter_mut() {
-        // Everyone but the star has been seen already, so they stay home.
-        s.acked = s.id != "a";
-    }
-    let fps = 20.0;
-    let n = (13.5 * fps) as i32;
-    let mut script: Vec<(f32, &str, Value)> = vec![
-        (1.6, "SubagentStart", json!({"agent_id": "k1"})),
-        (2.3, "SubagentStart", json!({"agent_id": "k2"})),
-        (3.0, "SubagentStart", json!({"agent_id": "k3"})),
-        (6.8, "SubagentStop", json!({"agent_id": "k2"})),
-        (8.3, "SubagentStop", json!({"agent_id": "k1"})),
-        (9.6, "SubagentStop", json!({"agent_id": "k3"})),
-        (11.8, "Stop", json!({})),
-    ];
-    for k in 0..14 {
-        script.push((0.4 + k as f32 * 0.8, "PreToolUse", json!({"tool_name": "Read"})));
-    }
-    script.sort_by(|x, y| x.0.total_cmp(&y.0));
-    let mut next = 0;
-    let mut buf = vec![0u8; (w * s * h * s * 4) as usize];
-    for f in 0..n {
-        let t = f as f32 / fps;
-        let now = t0 + Duration::from_secs_f32(t + 40.0);
-        while next < script.len() && script[next].0 <= t {
-            world.apply(&ev(a.0, a.1, script[next].1, script[next].2.clone()), now);
-            next += 1;
-        }
-        world.tick(now);
-        sc.hovered = Some("a".into());
-        // Several small steps per frame, like the live 30 fps loop.
-        for _ in 0..3 {
-            sc.step(&mut world, now, 1.0 / fps / 3.0);
-        }
-        let mut c = Canvas { buf: &mut buf, w: w * s, h: h * s, s };
-        c.rect(0, 0, w, h, 0xFFE9ECF1);
-        c.rect(0, 0, w, 32, 0xFF1B1D22);
-        sc.draw(&mut c);
-        write_ppm(&format!("{dir}/f{f:04}.ppm"), &buf, w * s, h * s);
-    }
-    eprintln!("critters: wrote {n} frames to {dir}");
-}
-
-/// A fake 1920x1080 desktop mid-demo: what the overlay would show. For checking layout.
-fn mock(path: &str, cfg: Config) {
-    let (w, h) = (1920, 1080);
-    let bar_h = cfg.bar_h;
-    let mut sc = Scene::new(cfg);
-    sc.w = w;
-    sc.h = h;
-    let mut world = World::default();
-    let t = Instant::now();
-    let ev = |id: &str, dir: &str, name: &str, extra: Value| {
-        let mut v = json!({"session_id": id, "cwd": dir, "hook_event_name": name});
-        if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
-            o.extend(e.clone());
-        }
-        v
-    };
-    let sessions = [
-        ("a", "/w/website", "make the nav bar sticky"),
-        ("b", "/w/parser", "fix the failing parser tests"),
-        ("c", "/w/parser", "profile the tokenizer"),
-        ("d", "/w/dotfiles", "clean up my zsh config"),
-        ("e", "/w/thesis", "tighten chapter 3"),
-    ];
-    for (id, dir, prompt) in sessions {
-        world.apply(&ev(id, dir, "UserPromptSubmit", json!({"prompt": prompt})), t);
-    }
-    for _ in 0..5 {
-        sc.step(&mut world, t, 0.033);
-    }
-    world.apply(&ev("a", "/w/website", "Stop", json!({})), t);
-    world.apply(&ev("b", "/w/parser", "PermissionRequest", json!({"tool_name": "Bash"})), t + Duration::from_secs(1));
-    world.apply(&ev("e", "/w/thesis", "Stop", json!({})), t);
-    world.sessions[4].status = state::Status::Asleep;
-    for k in ["k1", "k2", "k3"] {
-        world.apply(&ev("c", "/w/parser", "SubagentStart", json!({"agent_id": k})), t);
-    }
-    world.apply(&ev("d", "/w/dotfiles", "PreToolUse", json!({})), t);
-    for k in 0..70 {
-        if k % 3 == 0 {
-            world.apply(&ev("d", "/w/dotfiles", "PreToolUse", json!({})), t);
-        }
-        sc.step(&mut world, t + Duration::from_secs(95), 0.05);
-    }
-    sc.hovered = Some("c".into());
-    sc.step(&mut world, t + Duration::from_secs(95), 0.033);
-
-    let mut buf = vec![0u8; (w * h * 4) as usize];
-    let mut c = Canvas { buf: &mut buf, w, h, s: 1 };
-    // Desktop, a window, and a top panel with a clock and some applets.
-    c.rect(0, 0, w, h, 0xFF2E3440);
-    c.rect(120, 80, 1300, 860, 0xFFECEFF4);
-    c.rect(120, 80, 1300, 34, 0xFFD8DEE9);
-    for k in 0..14 {
-        c.rect(160, 150 + k * 40, 500 + (k * 137 % 600), 14, 0xFFC4CAD4);
-    }
-    c.rect(0, 0, w, bar_h, 0xFF1B1D22);
-    scene::text(&mut c, "WORKSPACES", 16, 11, 2, 0xFFB0B4BC);
-    scene::text(&mut c, "MON 2:20 PM", w / 2 - 44, 11, 2, 0xFFE5E7EB);
-    scene::text(&mut c, "WIFI  VOL  BAT 81", w - 150, 11, 2, 0xFFB0B4BC);
-    sc.draw(&mut c);
-    write_ppm(path, &buf, w, h);
-    eprintln!("critters: wrote {path}");
 }
 
 // ---- Wayland plumbing ----
