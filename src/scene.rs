@@ -381,6 +381,8 @@ pub struct Scene {
     /// Where the things in the bar are, when known. Blobs use everything in
     /// between instead of `Config::free`, and interact with them.
     pub items: Vec<Span>,
+    /// Always this big show, instead of any of them.
+    pub only_show: Option<Show>,
 }
 
 /// Cheap deterministic noise in [0, 1).
@@ -418,7 +420,10 @@ fn colors(s: &Session) -> (u32, u32, u32, f32) {
     };
     // Project hues skip red and green: those mean "error" and "ready".
     let h = (s.seed % 260) as f32 + shift;
-    let hue = 15.0 + h.rem_euclid(260.0) + if h.rem_euclid(260.0) >= 80.0 { 70.0 } else { 0.0 };
+    // So no redder than orange, nothing from lime to teal, and no redder than
+    // pink: 15 to 65, and 165 to 345.
+    let h = h.rem_euclid(260.0);
+    let hue = if h < 80.0 { 15.0 + h * 0.625 } else { 85.0 + h };
     let sat = 0.50 + ((s.seed >> 12) % 25) as f32 / 100.0;
     let (sat, val) = match s.status {
         Status::Asleep => (sat * 0.6, 0.72),
@@ -431,7 +436,7 @@ fn colors(s: &Session) -> (u32, u32, u32, f32) {
 impl Scene {
     pub fn new(cfg: Config) -> Self {
         let group_in = cfg.social * 0.5;
-        Scene { critters: vec![], w: 0, h: 0, cfg, hovered: None, pointer: None, group: None, group_in, group_n: 0, last_group: None, recent: vec![], items: vec![] }
+        Scene { critters: vec![], w: 0, h: 0, cfg, hovered: None, pointer: None, group: None, group_in, group_n: 0, last_group: None, recent: vec![], items: vec![], only_show: None }
     }
 
     fn bar_ground(&self) -> f32 {
@@ -637,6 +642,12 @@ impl Scene {
     /// state that does things, and with nothing about to happen to it.
     fn idle(c: &Critter, s: &Session) -> bool {
         c.trip.is_none() && c.show.is_none() && s.fanfare.is_none() && Self::up_for_things(s)
+    }
+
+    /// The group act going on, and whether it has started or they are still
+    /// on their way to it (for the log).
+    pub fn group_now(&self) -> Option<(&'static str, bool)> {
+        self.group.as_ref().map(|g| (g.kind.name(), g.gathering.is_none()))
     }
 
     fn up_for_things(s: &Session) -> bool {
@@ -1146,6 +1157,7 @@ impl Scene {
         let mut gone = vec![];
         let mut changed = removed;
         let cfg = &self.cfg;
+        let only_show = self.only_show;
 
         for c in self.critters.iter_mut() {
             let Some(s) = world.sessions.iter_mut().find(|s| s.id == c.id) else { continue };
@@ -1173,6 +1185,7 @@ impl Scene {
                     let pick = hash01(c.seed * 2.9 + c.picks as f32 * 1.13);
                     let show = match kind {
                         Fanfare::Finished => Show::Peek,
+                        Fanfare::LongFinished if only_show.is_some() => only_show.unwrap_or(Show::Lap),
                         Fanfare::LongFinished => BIG_SHOWS[(pick * BIG_SHOWS.len() as f32) as usize % BIG_SHOWS.len()],
                         Fanfare::Nag => if pick < 0.6 { Show::Knock } else { Show::Lap },
                     };
@@ -2223,6 +2236,25 @@ mod tests {
             }
             run(&mut sc, &mut w, 8.0);
             assert_eq!(sc.critters[0].kids.len(), 2, "{kind:?}: then leaps in");
+        }
+    }
+
+    /// Red and green are for status, whatever the project or sibling.
+    #[test]
+    fn project_colors_keep_clear_of_red_and_green() {
+        let t = Instant::now();
+        let mut w = World::default();
+        for k in 0..400 {
+            for n in 0..3 {
+                let mut e = ev("UserPromptSubmit", json!({}));
+                e["session_id"] = json!(format!("{k}-{n}"));
+                e["cwd"] = json!(format!("/p/{k}"));
+                w.apply(&e, t);
+            }
+        }
+        for s in &w.sessions {
+            let hue = colors(s).3;
+            assert!((15.0..=65.0).contains(&hue) || (165.0..=345.0).contains(&hue), "{} {}: {hue}", s.cwd, s.variant);
         }
     }
 

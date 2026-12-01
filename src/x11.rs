@@ -128,12 +128,14 @@ pub fn run(cfg: Config, world: World, open_cmd: String, scale: i32, find_items: 
     }
 
     let mut scene = Scene::new(cfg);
+    scene.only_show = crate::only_show();
     (scene.w, scene.h) = (pw / scale, ph / scale);
     let buf = vec![0; (pw * ph * 4) as usize];
     let mut o = Overlay { conn, root, win, gc, scale, left: x as i32, pw, ph, buf, drawn: vec![], input: vec![], scene, world, transcripts: Default::default(), open_cmd };
 
     let log = crate::env_num("CRITTERS_LOG", 0) == 1;
     let mut logged = std::collections::HashMap::new();
+    let mut logged_group = None;
     let frame = Duration::from_millis(FRAME_MS);
     let mut last = Instant::now();
     let mut next = last;
@@ -189,6 +191,14 @@ pub fn run(cfg: Config, world: World, open_cmd: String, scale: i32, find_items: 
                 }
             }
             logged.retain(|id, _| o.world.get(id).is_some());
+            let group = o.scene.group_now();
+            if group != logged_group {
+                match group {
+                    Some((name, started)) => eprintln!("GROUP {name} {}", if started { "started" } else { "gathering" }),
+                    None => eprintln!("GROUP over"),
+                }
+                logged_group = group;
+            }
         }
         if changed || moved {
             o.draw()?;

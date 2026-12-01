@@ -16,15 +16,15 @@ EVENTS = [
     "SubagentStart", "SubagentStop", "Stop", "StopFailure", "SessionEnd",
     "PreCompact", "PostCompact",
 ]
-# Silent and fast: if critters is not running, curl fails in a millisecond
-# and `|| true` keeps Claude Code from showing a hook error.
+# Silent and fast: if critters is not running, curl fails in a millisecond.
+# The 3 s is only for a computer too busy to answer, where 1 s lost events, and `|| true` keeps Claude Code from showing a hook error.
 COMMAND = (
-    "curl -s -m 1 -o /dev/null -H 'Content-Type: application/json' "
+    "curl -s -m 3 -o /dev/null -H 'Content-Type: application/json' "
     # Says whether the session runs in a terminal or the VS Code extension.
     '-H "X-Critters-Host: $CLAUDE_CODE_ENTRYPOINT" '
     f"--data-binary @- http://127.0.0.1:{PORT}/hook || true"
 )
-HANDLER = {"type": "command", "command": COMMAND, "timeout": 2}
+HANDLER = {"type": "command", "command": COMMAND, "timeout": 5}
 
 
 def is_ours(group):

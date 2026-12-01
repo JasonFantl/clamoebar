@@ -21,6 +21,7 @@
 //!   CRITTERS_STAY    1 = same as CRITTERS_SHOWS=0
 //!   CRITTERS_SOCIAL  average seconds between group activities (default 45)
 //!   CRITTERS_SHOWS   0 = never leave the bar, not even for a moment on finishing
+//!   CRITTERS_SHOW    always this big show: lap, banner, fireworks, knock or confetti
 //!   CRITTERS_LONG    seconds of work that earn a big show instead of a quick peek (default 120)
 //!   CRITTERS_NAG     seconds a prompt waits before its blob knocks on the screen (default 0: never)
 //!   CRITTERS_SLEEP   seconds after finishing before a blob falls asleep (default 180)
@@ -94,6 +95,12 @@ xdg-open "vscode://anthropic.claude-code/open?session=$2" >/dev/null 2>&1
 
 fn env_num<T: std::str::FromStr>(name: &str, default: T) -> T {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).unwrap_or(default)
+}
+
+/// CRITTERS_SHOW=fireworks: any part of a show's name.
+fn only_show() -> Option<activities::Show> {
+    let want = std::env::var("CRITTERS_SHOW").ok().filter(|w| !w.is_empty())?.to_uppercase();
+    activities::BIG_SHOWS.iter().copied().find(|s| s.name().contains(&want))
 }
 
 /// Stretches of the bar with nothing in them. The default fits GNOME: between
@@ -281,6 +288,7 @@ fn main() {
         open_cmd,
     };
 
+    app.scene.only_show = only_show();
     eprintln!("critters: layer-shell overlay, listening on 127.0.0.1:{port}");
     while !app.exit {
         event_loop.dispatch(None, &mut app).expect("dispatch");
