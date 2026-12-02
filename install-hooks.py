@@ -23,6 +23,9 @@ COMMAND = (
     "curl -s -m 3 -o /dev/null -H 'Content-Type: application/json' "
     # Says whether the session runs in a terminal or the VS Code extension.
     '-H "X-Clamoebar-Host: $CLAUDE_CODE_ENTRYPOINT" '
+    # Says which terminal: VS Code's own is "vscode". curl leaves out empty
+    # headers, hence "none", so that a resumed session does not keep an old one.
+    '-H "X-Clamoebar-Term: ${TERM_PROGRAM:-none}" '
     f"--data-binary @- http://127.0.0.1:{PORT}/hook || true"
 )
 HANDLER = {"type": "command", "command": COMMAND, "timeout": 5}

@@ -25,7 +25,12 @@ done.
 Small blobs are subagents. Each project gets its own color. Hover over a blob
 for details. Click it to open its session in VS Code. For a terminal or desktop
 app session, on COSMIC it brings up the terminal window or the app, if it can
-tell which. On GNOME it only raises a VS Code window that has the project open.
+tell which. For VS Code's own terminal, that is the VS Code window. On GNOME it
+only raises a VS Code window that has the project open.
+
+Sessions are rarely closed, so a blob that has slept for an hour leaves the
+bar. Right-click one to send it away sooner. Either way it comes back as soon
+as its session does something.
 
 Eight at once:
 
@@ -42,12 +47,17 @@ Account details are hidden.</sub>
 
 ## Animations
 
-There are 143:
+Blobs wander all over the bar, slipping past the clock and each other, and do
+small, quiet things, alone or with a neighbor. About every 30 seconds, one of
+the bigger animations plays. Only one plays at a time, however many sessions you
+have.
 
-- **95 on their own**: working, relaxing, waiting for you, hanging out of the
+There are 244, all listed in [ANIMATIONS.md](ANIMATIONS.md):
+
+- **154 on their own**: working, relaxing, waiting for you, hanging out of the
   bar, and playing with the clock and icons
-- **22 together**, for two or more blobs
-- **14 ways to get around**: along the bar, over or under the clock, and past
+- **63 together**: 34 for pairs, and 29 for groups
+- **15 ways to get around**: along the bar, over or under the clock, and past
   other blobs
 - **6 for finishing**
 - **4 for groups of subagents**
@@ -80,8 +90,9 @@ curl -fsSL https://raw.githubusercontent.com/JasonFantl/clamoebar/main/install.s
 ```
 
 Settings are environment variables, listed at the top of
-[src/main.rs](src/main.rs). For example, `CLAMOEBAR_FPS=15` uses a little less
-CPU than the usual 20.
+[src/main.rs](src/main.rs). For example, `CLAMOEBAR_BIG=60` plays a bigger
+animation about once a minute, `CLAMOEBAR_FORGET=0` keeps sleepers on the bar, and `CLAMOEBAR_FPS=15` uses a little
+less CPU than the usual 20.
 
 ## Privacy
 

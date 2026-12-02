@@ -387,6 +387,9 @@ impl Overlay {
                 }
                 if e.detail == 1 {
                     self.focus(&id, e.time)?;
+                } else {
+                    // Right-click sends it off the bar until it does something.
+                    self.world.dismiss(&id);
                 }
                 Ok(true)
             }
@@ -479,18 +482,26 @@ impl Overlay {
     }
 }
 
-/// Titles look like "file - folder - Visual Studio Code". Only a whole part
-/// counts, deepest folder first, and nothing at or above the home directory.
-fn match_title(windows: &[(xproto::Window, String)], cwd: &str) -> Option<xproto::Window> {
+/// Which of these VS Code titles name this directory, or else the nearest
+/// parent that any of them names. Titles look like "file - folder - Visual
+/// Studio Code". Only a whole part counts, and nothing at or above home.
+pub fn titles_for(titles: &[&str], cwd: &str) -> Vec<usize> {
     let home = std::env::var("HOME").unwrap_or_default();
     std::path::Path::new(cwd)
         .ancestors()
         .take_while(|p| !std::path::Path::new(&home).starts_with(p))
         .filter_map(|p| p.file_name()?.to_str())
-        .find_map(|dir| {
+        .map(|dir| {
             let named = |t: &str| t.split(" - ").any(|part| part.trim() == dir || part.trim().starts_with(&format!("{dir} (")));
-            windows.iter().find(|(_, t)| named(t)).map(|(w, _)| *w)
+            (0..titles.len()).filter(|i| named(titles[*i])).collect::<Vec<_>>()
         })
+        .find(|found| !found.is_empty())
+        .unwrap_or_default()
+}
+
+fn match_title(windows: &[(xproto::Window, String)], cwd: &str) -> Option<xproto::Window> {
+    let titles: Vec<&str> = windows.iter().map(|(_, t)| t.as_str()).collect();
+    titles_for(&titles, cwd).first().map(|i| windows[*i].0)
 }
 
 #[cfg(test)]

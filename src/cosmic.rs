@@ -1,7 +1,8 @@
 //! COSMIC only: a click brings up the window a session runs in. That takes
 //! COSMIC's own window protocols, which do not say which process a window
 //! belongs to. The desktop app is found by its app id, and a terminal by its
-//! title, which Claude Code sets to the session's title.
+//! title, which Claude Code sets to the session's title. VS Code's own terminal
+//! does not set the window's title, but that has the project's folder in it.
 //!
 //! Each click makes its own short connection. Watching the windows all the
 //! time would wake clamoebar whenever any title changes, and Claude Code's
@@ -45,13 +46,17 @@ pub enum Target {
     Desktop,
     /// With the session's title, if it has one yet.
     Terminal(Option<String>),
+    /// VS Code's own terminal, in this directory.
+    VsCode(String),
 }
 
 impl Target {
-    /// From the session's host. None for the ones that are not ours to raise,
-    /// like VS Code. Reads the transcript, so not for the drawing thread.
-    pub fn of(host: &str, transcript: &str) -> Option<Target> {
+    /// From the session's host and terminal. None for the ones that are not
+    /// ours to raise, like the VS Code extension. Reads the transcript, so not
+    /// for the drawing thread.
+    pub fn of(host: &str, term: &str, cwd: &str, transcript: &str) -> Option<Target> {
         match host {
+            "cli" if term == "vscode" => Some(Target::VsCode(cwd.to_string())),
             "cli" => Some(Target::Terminal(crate::transcript::title(transcript))),
             "claude-desktop" => Some(Target::Desktop),
             _ => None,
@@ -76,6 +81,11 @@ fn is_terminal(app: &str) -> bool {
     last.contains("term") || ["ptyxis", "console", "konsole", "kitty", "alacritty", "ghostty", "foot", "tilix"].contains(&last)
 }
 
+fn is_vscode(app: &str) -> bool {
+    let app = app.to_lowercase();
+    ["com.microsoft.vscode", "com.visualstudio.code", "code", "code-url-handler", "code_code"].contains(&app.as_str())
+}
+
 /// "✳ Some title — COSMIC Terminal" is the window of "Some title", and not of
 /// "Some". The sign in front changes while Claude works.
 fn is_titled(window: &str, title: &str) -> bool {
@@ -90,6 +100,16 @@ fn pick(windows: &[Window], target: &Target) -> Option<usize> {
     let find = |ok: &dyn Fn(&Window) -> bool| -> Vec<usize> { (0..windows.len()).filter(|i| ok(&windows[*i])).collect() };
     match target {
         Target::Desktop => find(&|w| is_desktop(&w.app)).first().copied(),
+        Target::VsCode(cwd) => {
+            let all = find(&|w| is_vscode(&w.app));
+            let titles: Vec<&str> = all.iter().map(|i| windows[*i].title.as_str()).collect();
+            match (crate::x11::titles_for(&titles, cwd).as_slice(), all.as_slice()) {
+                ([one], _) => Some(all[*one]),
+                // Perhaps its title is set up not to have the folder in it.
+                ([], [only]) => Some(*only),
+                _ => None,
+            }
+        }
         Target::Terminal(title) => {
             let titled = find(&|w| is_terminal(&w.app) && title.as_ref().is_some_and(|t| is_titled(&w.title, t)));
             let all = find(&|w| is_terminal(&w.app));
@@ -240,6 +260,30 @@ mod tests {
     }
 
     #[test]
+    fn vscode_terminals_go_by_folder() {
+        const CODE: &str = "com.microsoft.VSCode";
+        let vscode = |cwd: &str| Target::VsCode(cwd.into());
+        let w = windows(&[
+            (TERM, "✳ game — COSMIC Terminal"),
+            (CODE, "main.rs - game - Visual Studio Code"),
+            ("brave-browser", "game - Brave"),
+            (CODE, "Welcome - example.github.io - Visual Studio Code"),
+        ]);
+        assert_eq!(pick(&w, &vscode("/p/game")), Some(1), "and not the terminal or the browser");
+        assert_eq!(pick(&w, &vscode("/p/game/src/deep")), Some(1), "in a subfolder");
+        assert_eq!(pick(&w, &vscode("/p/example.github.io")), Some(3));
+        assert_eq!(pick(&w, &vscode("/p/other")), None, "two windows, and neither is it");
+        assert_eq!(pick(&w[..2], &vscode("/p/other")), Some(1), "the only VS Code window");
+        assert_eq!(pick(&w[..1], &vscode("/p/game")), None, "never a terminal");
+        let same = windows(&[(CODE, "a.rs - game - Visual Studio Code"), (CODE, "b.rs - game - Visual Studio Code")]);
+        assert_eq!(pick(&same, &vscode("/p/game")), None, "two with this folder");
+        for app in [CODE, "code", "Code"] {
+            assert!(is_vscode(app) && !is_terminal(app), "{app}");
+        }
+        assert!(!is_vscode(TERM) && !is_vscode("com.anthropic.Claude"));
+    }
+
+    #[test]
     fn unclear_means_nothing() {
         let two = windows(&[(TERM, "✳ Same — COSMIC Terminal"), (TERM, "✳ Same — COSMIC Terminal")]);
         assert_eq!(pick(&two, &terminal("Same")), None, "two with this title");
@@ -251,25 +295,30 @@ mod tests {
     }
 
     /// On a real COSMIC desktop, without bringing anything up. Set
-    /// CLAMOEBAR_LIVE to "host transcript" lines, then
+    /// CLAMOEBAR_LIVE to "host|term|cwd|transcript" lines, then
     /// `cargo test live -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn live() {
         for line in std::env::var("CLAMOEBAR_LIVE").unwrap().lines() {
-            let (host, transcript) = line.split_once(' ').unwrap();
-            let found = Target::of(host, transcript).map(|t| (find(&t, false).unwrap(), t));
+            let [host, term, cwd, transcript] = line.split('|').collect::<Vec<_>>()[..] else { panic!("{line}") };
+            let found = Target::of(host, term, cwd, transcript).map(|t| (find(&t, false).unwrap(), t));
             println!("{host}: {found:?}");
         }
     }
 
     #[test]
     fn only_terminals_and_the_desktop_app() {
-        assert_eq!(Target::of("cli", ""), Some(Target::Terminal(None)));
-        assert_eq!(Target::of("claude-desktop", ""), Some(Target::Desktop));
+        // "none", another terminal, or hooks too old to say.
+        for term in ["none", "tmux", ""] {
+            assert_eq!(Target::of("cli", term, "/p/game", ""), Some(Target::Terminal(None)), "{term}");
+        }
+        assert_eq!(Target::of("cli", "vscode", "/p/game", ""), Some(Target::VsCode("/p/game".into())));
+        assert_eq!(Target::of("claude-desktop", "none", "", ""), Some(Target::Desktop));
+        assert_eq!(Target::of("claude-desktop", "vscode", "", ""), Some(Target::Desktop), "only started from there");
         // Scripts have no window of their own, and VS Code has its own way.
         for host in ["claude-vscode", "sdk-cli", "sdk-py", ""] {
-            assert_eq!(Target::of(host, ""), None, "{host}");
+            assert_eq!(Target::of(host, "vscode", "/p/game", ""), None, "{host}");
         }
     }
 }

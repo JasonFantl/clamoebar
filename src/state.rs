@@ -16,6 +16,10 @@ pub const COMPACT_MOST: Duration = Duration::from_secs(5 * 60);
 /// How long after finishing a session falls asleep. Override with CLAMOEBAR_SLEEP
 /// (seconds).
 pub const DEFAULT_SLEEP: Duration = Duration::from_secs(3 * 60);
+/// How long a blob sleeps before it leaves the bar. Sessions are rarely closed,
+/// so otherwise the bar fills up with sleepers. Any event brings it back.
+/// Override with CLAMOEBAR_FORGET (seconds, 0 = never).
+pub const DEFAULT_LEAVE: Duration = Duration::from_secs(60 * 60);
 /// Sessions that went silent without a SessionEnd (window closed, crash) are dropped.
 pub const FORGET_AFTER: Duration = Duration::from_secs(8 * 60 * 60);
 pub const STUMBLE_FOR: Duration = Duration::from_millis(900);
@@ -90,6 +94,9 @@ pub struct Session {
     pub finished: bool,
     /// Where it runs: "cli", "claude-vscode", "claude-desktop", or empty if unknown.
     pub host: String,
+    /// Which terminal, from TERM_PROGRAM: "vscode" for VS Code's own, "none",
+    /// or empty if its hooks are too old to say.
+    pub term: String,
     /// Who is blocked on you while in NeedsYou: a subagent's id, or None for
     /// the main thread.
     asker: Option<String>,
@@ -115,7 +122,7 @@ pub struct Session {
     done_at: Option<Instant>,
     anon: u32,
     pub stumble_until: Option<Instant>,
-    /// Right-clicked away. Comes back on the next event.
+    /// Right-clicked away, or asleep for `leave_after`. Comes back on the next event.
     pub hidden: bool,
     /// When the current stretch of work began.
     pub work_since: Option<Instant>,
@@ -127,6 +134,8 @@ pub struct Session {
 pub struct World {
     pub sessions: Vec<Session>,
     pub sleep_after: Duration,
+    /// An asleep blob leaves the bar after this long. None = never.
+    pub leave_after: Option<Duration>,
     /// Shows on or off.
     pub fanfare: bool,
     /// A stretch of work at least this long earns a big show when it finishes.
@@ -141,6 +150,7 @@ impl Default for World {
         World {
             sessions: vec![],
             sleep_after: DEFAULT_SLEEP,
+            leave_after: Some(DEFAULT_LEAVE),
             fanfare: true,
             long: Duration::from_secs(120),
             nag_after: None,
@@ -300,6 +310,7 @@ impl World {
             compacting: None,
             finished: false,
             host: String::new(),
+            term: String::new(),
             asker: None,
             acked: false,
             cwd,
@@ -335,6 +346,11 @@ impl World {
         if name == "SessionEnd" && self.get(id).is_none() {
             return false;
         }
+        // One that already left the bar should not come back just to say bye.
+        if name == "SessionEnd" && self.get(id).is_some_and(|s| s.hidden) {
+            self.remove(id);
+            return false;
+        }
 
         let (fanfare_on, long) = (self.fanfare, self.long);
         let known = self.get(id).is_some();
@@ -343,6 +359,9 @@ impl World {
         s.hidden = false;
         if let Some(h) = ev.get("clamoebar_host").and_then(Value::as_str).filter(|h| !h.is_empty()) {
             s.host = h.to_string();
+        }
+        if let Some(t) = ev.get("clamoebar_term").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+            s.term = t.to_string();
         }
         let before = (s.status, s.kicks, s.subagent_ids.len(), s.stumble_until, s.is_compacting());
 
@@ -562,7 +581,7 @@ impl World {
     /// Time-based transitions. Returns true if anything visible changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         let mut changed = false;
-        let sleep_after = self.sleep_after;
+        let (sleep_after, leave_after) = (self.sleep_after, self.leave_after);
         let (fanfare_on, nag_after, nag_every) = (self.fanfare, self.nag_after, self.nag_every);
         let long = self.long;
         for s in &mut self.sessions {
@@ -605,6 +624,10 @@ impl World {
                 s.since = now;
                 changed = true;
             }
+            if s.status == Status::Asleep && !s.hidden && leave_after.is_some_and(|l| now.duration_since(s.since) >= l) {
+                s.hidden = true;
+                changed = true;
+            }
             if let Some(t) = s.stumble_until {
                 if now >= t {
                     s.stumble_until = None;
@@ -615,6 +638,17 @@ impl World {
         let n = self.sessions.len();
         self.sessions.retain(|s| now.duration_since(s.last_event) < FORGET_AFTER);
         changed || n != self.sessions.len()
+    }
+
+    /// Right-clicked: send it off the bar until its next event. Not while it
+    /// works, since the next event would bring it straight back.
+    pub fn dismiss(&mut self, id: &str) -> bool {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) else { return false };
+        if matches!(s.status, Status::Working | Status::Leaving) || s.hidden {
+            return false;
+        }
+        s.hidden = true;
+        true
     }
 
     pub fn remove(&mut self, id: &str) {
@@ -972,6 +1006,63 @@ mod tests {
         is(&w, Status::Done);
         w.apply(&ev("PreToolUse", json!({})), t0);
         is(&w, Status::Working);
+    }
+
+    #[test]
+    fn remembers_the_latest_terminal() {
+        let mut w = World::default();
+        let mut send = |term: Option<&str>| {
+            let mut e = json!({"session_id": "a", "cwd": "/x", "hook_event_name": "SessionStart"});
+            if let Some(t) = term {
+                e["clamoebar_term"] = json!(t);
+            }
+            w.apply(&e, Instant::now());
+            w.get("a").unwrap().term.clone()
+        };
+        assert_eq!(send(None), "");
+        assert_eq!(send(Some("vscode")), "vscode");
+        assert_eq!(send(None), "vscode", "not said is not changed");
+        assert_eq!(send(Some("none")), "none", "resumed somewhere else");
+    }
+
+    /// Sessions are rarely closed. Sleepers leave the bar after a while, and
+    /// right-click sends one away. Either comes back when its session does something.
+    #[test]
+    fn sleepers_leave_the_bar_and_come_back() {
+        let t0 = Instant::now();
+        let mut w = World::default();
+        w.apply(&ev("Stop", json!({})), t0);
+        w.tick(t0 + DEFAULT_SLEEP);
+        assert_eq!(w.get("s1").unwrap().status, Status::Asleep);
+        let asleep = t0 + DEFAULT_SLEEP;
+        assert!(!w.tick(asleep + DEFAULT_LEAVE / 2) && !w.get("s1").unwrap().hidden);
+        assert!(w.tick(asleep + DEFAULT_LEAVE) && w.get("s1").unwrap().hidden);
+        assert!(w.get("s1").unwrap().finished, "remembered while away");
+        w.apply(&ev("UserPromptSubmit", json!({})), asleep + DEFAULT_LEAVE);
+        let s = w.get("s1").unwrap();
+        assert!(!s.hidden && s.status == Status::Working && s.variant == 0);
+
+        w.leave_after = None;
+        w.apply(&ev("Stop", json!({})), t0);
+        w.tick(t0 + DEFAULT_SLEEP);
+        w.tick(t0 + DEFAULT_SLEEP + DEFAULT_LEAVE * 4);
+        assert!(!w.get("s1").unwrap().hidden, "0 means never");
+
+        // Right-click.
+        w.apply(&ev("UserPromptSubmit", json!({})), t0);
+        assert!(!w.dismiss("s1"), "not while it works: it would be right back");
+        for (name, extra) in [("PermissionRequest", json!({"tool_name": "Bash"})), ("Stop", json!({}))] {
+            w.apply(&ev(name, extra), t0);
+            assert!(w.dismiss("s1") && w.get("s1").unwrap().hidden, "{name}");
+            w.apply(&ev("UserPromptSubmit", json!({})), t0);
+            assert!(!w.get("s1").unwrap().hidden);
+        }
+
+        // Closing a session that already left does not bring it back to say bye.
+        w.apply(&ev("Stop", json!({})), t0);
+        w.dismiss("s1");
+        w.apply(&ev("SessionEnd", json!({})), t0);
+        assert!(w.get("s1").is_none());
     }
 
     #[test]

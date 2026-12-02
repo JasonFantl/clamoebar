@@ -10,6 +10,7 @@
 //! the bar's floor line; "up" is toward the top of the screen. Activities may
 //! hang below the bar into the screen, or leap off the top of the screen.
 
+use crate::stories::held;
 use std::f32::consts::PI;
 
 // Prop palette.
@@ -426,6 +427,67 @@ pub enum Act {
     StretchBack,
     Sing,
     PartyHorn,
+    // The fourth batch, in `stories`.
+    Slinky,
+    LavaLamp,
+    Periscope,
+    Frozen,
+    InvisibleBox,
+    Headwind,
+    Boomerang,
+    Magnet,
+    Rewind,
+    Plates,
+    Cannonball,
+    Unicycle,
+    Fireflies,
+    Ducklings,
+    CatNap,
+    FlySnack,
+    ShadowPuppets,
+    Mirror,
+    ChainReaction,
+    Spotlight,
+    JackBox,
+    Vending,
+    ClawMachine,
+    Conveyor,
+    Pottery,
+    PuzzleCube,
+    BugHunt,
+    Moles,
+    Traffic,
+    TrainSet,
+    Sandcastle,
+    DeepDive,
+    HangGlider,
+    Hammock,
+    Chimes,
+    HighDive,
+    Sunbathe,
+    Measure,
+    WallBall,
+    Poster,
+    Hourglass,
+    Cobwebs,
+    Flare,
+    Semaphore,
+    Megaphone,
+    Daisy,
+    DeskBell,
+    // Quiet ones, in `calm`.
+    Rocking,
+    Bobbing,
+    DeepBreath,
+    Daydream,
+    SlowBlink,
+    Settle,
+    TallLook,
+    NodOff,
+    LittleWave,
+    SwingFeet,
+    HeadTilt,
+    Mote,
 }
 
 /// Which mood an activity suits.
@@ -444,6 +506,12 @@ pub const ALL: &[Act] = &[
     Butterfly, Bird, Spider, Coffee, Read, Bubbles, Guitar, Knit, Meditate, Yawn, LookAround, Sneeze, Nap, Watch, Tap,
     JumpWave, Sign, Pace, Archery, RollSlam, Treasure, Computer, Snowman, SpinOut, Tree, Mitosis, Reach, Teleport, Skate, Pogo, Balloon, Kite, Paint, Pancake, Hoops, Drums, MagicHat, Rocket, BoxHide, Snack, Shower, Hula, Moonwalk, Tightrope, Peer, Hiccups, Zoomies, Sulk, Tantrum, Itch, StretchBack, Sing, PartyHorn,
     Bat, PullUps, Drip, SwingSeat, WindowWash, Bucket, Lean, Shove, Knock, Polish, Tick,
+    Slinky, LavaLamp, Periscope, Frozen, InvisibleBox, Headwind, Boomerang, Magnet,
+    Rewind, Plates, Cannonball, Unicycle, Fireflies, Ducklings, CatNap, FlySnack,
+    ShadowPuppets, Mirror, ChainReaction, Spotlight, JackBox, Vending, ClawMachine, Conveyor,
+    Pottery, PuzzleCube, BugHunt, Moles, Traffic, TrainSet, Sandcastle, DeepDive,
+    HangGlider, Hammock, Chimes, HighDive, Sunbathe, Measure, WallBall, Poster,
+    Hourglass, Cobwebs, Flare, Semaphore, Megaphone, Daisy, DeskBell,    Rocking, Bobbing, DeepBreath, Daydream, SlowBlink, Settle, TallLook, NodOff, LittleWave, SwingFeet, HeadTilt, Mote,
 ];
 
 impl Act {
@@ -500,7 +568,7 @@ impl Act {
             Knit => 6.0,
             Meditate => 6.0,
             Yawn => 4.0,
-            LookAround => 3.5,
+            LookAround => 4.6,
             Sneeze => 3.0,
             Nap => 7.0,
             Watch => 4.0,
@@ -543,12 +611,78 @@ impl Act {
             StretchBack => 3.0,
             Sing => 5.0,
             PartyHorn => 3.0,
+            Slinky => 6.0,
+            LavaLamp => 6.6,
+            Periscope => 6.2,
+            Frozen => 6.6,
+            InvisibleBox => 8.0,
+            Headwind => 7.0,
+            Boomerang => 7.0,
+            Magnet => 6.2,
+            Rewind => 8.0,
+            Plates => 8.2,
+            Cannonball => 7.8,
+            Unicycle => 6.8,
+            Fireflies => 7.8,
+            Ducklings => 8.2,
+            CatNap => 9.2,
+            FlySnack => 5.6,
+            ShadowPuppets => 7.8,
+            Mirror => 7.2,
+            ChainReaction => 7.2,
+            Spotlight => 7.0,
+            JackBox => 6.8,
+            Vending => 8.8,
+            ClawMachine => 7.8,
+            Conveyor => 9.2,
+            Pottery => 7.8,
+            PuzzleCube => 7.4,
+            BugHunt => 7.6,
+            Moles => 7.8,
+            Traffic => 7.4,
+            TrainSet => 7.8,
+            Sandcastle => 9.2,
+            DeepDive => 10.0,
+            HangGlider => 7.6,
+            Hammock => 9.0,
+            Chimes => 7.2,
+            HighDive => 8.8,
+            Sunbathe => 8.2,
+            Measure => 6.0,
+            WallBall => 6.4,
+            Poster => 6.6,
+            Hourglass => 5.4,
+            Cobwebs => 6.2,
+            Flare => 5.4,
+            Semaphore => 5.6,
+            Megaphone => 5.0,
+            Daisy => 6.4,
+            DeskBell => 5.2,
+            Rocking => 8.0,
+            Bobbing => 7.6,
+            DeepBreath => 6.2,
+            Daydream => 8.0,
+            SlowBlink => 5.0,
+            Settle => 7.4,
+            TallLook => 7.0,
+            NodOff => 7.0,
+            LittleWave => 5.2,
+            SwingFeet => 7.8,
+            HeadTilt => 6.0,
+            Mote => 8.4,
         }
+    }
+
+    /// Small and slow enough to do at any time. The rest are big: one at a
+    /// time on the whole bar, with a good while in between.
+    pub fn quiet(self) -> bool {
+        matches!(self, LookAround | Yawn | StretchBack | Nap | Read | Coffee)
+            || matches!(self, Rocking | Bobbing | DeepBreath | Daydream | SlowBlink | Settle | TallLook | NodOff | LittleWave | SwingFeet | HeadTilt | Mote)
     }
 
     /// Only right beside something in the bar, facing it.
     pub fn at_item(self) -> bool {
-        matches!(self, Lean | Shove | Knock | Polish | Tick)
+        matches!(self, Lean | Shove | Knock | Polish | Tick | Measure | WallBall | Poster)
     }
 
     /// Moods an activity fits, and how often to pick it there.
@@ -611,6 +745,65 @@ impl Act {
             StretchBack => (0.5, 0.6, 0.2),
             Sing => (0.3, 1.0, 0.0),
             PartyHorn => (0.3, 0.5, 0.4),
+            Slinky => (1.0, 0.8, 0.2),
+            LavaLamp => (0.3, 1.2, 0.2),
+            Periscope => (0.6, 0.6, 1.0),
+            Frozen => (0.5, 0.7, 0.5),
+            InvisibleBox => (0.7, 0.8, 0.7),
+            Headwind => (1.0, 0.5, 0.4),
+            Boomerang => (0.6, 1.0, 0.0),
+            Magnet => (1.0, 0.5, 0.0),
+            Rewind => (0.8, 0.8, 0.0),
+            Plates => (1.2, 0.4, 0.0),
+            Cannonball => (0.9, 0.6, 0.0),
+            Unicycle => (0.8, 0.7, 0.0),
+            Fireflies => (0.2, 1.3, 0.0),
+            Ducklings => (0.4, 1.2, 0.0),
+            CatNap => (0.3, 1.3, 0.5),
+            FlySnack => (0.5, 1.0, 0.6),
+            ShadowPuppets => (0.4, 1.1, 0.0),
+            Mirror => (0.4, 1.0, 0.3),
+            ChainReaction => (1.2, 0.6, 0.0),
+            Spotlight => (0.6, 0.8, 0.4),
+            JackBox => (0.6, 0.8, 0.2),
+            Vending => (0.6, 1.0, 0.3),
+            ClawMachine => (0.7, 0.8, 0.3),
+            Conveyor => (1.4, 0.0, 0.0),
+            Pottery => (1.1, 0.7, 0.0),
+            PuzzleCube => (1.2, 0.6, 0.3),
+            BugHunt => (1.6, 0.3, 0.0),
+            Moles => (1.3, 0.5, 0.0),
+            Traffic => (1.1, 0.4, 0.0),
+            TrainSet => (0.5, 1.2, 0.0),
+            Sandcastle => (0.8, 1.0, 0.0),
+            DeepDive => (1.0, 0.9, 0.0),
+            HangGlider => (0.8, 0.9, 0.0),
+            Hammock => (0.0, 1.4, 0.0),
+            Chimes => (0.4, 1.2, 0.0),
+            HighDive => (0.8, 0.8, 0.0),
+            Sunbathe => (0.0, 1.4, 0.0),
+            Measure => (1.7, 0.6, 0.6),
+            WallBall => (1.0, 1.2, 1.6),
+            Poster => (1.5, 1.0, 0.4),
+            Hourglass => (0.0, 0.0, 1.0),
+            Cobwebs => (0.0, 0.0, 1.0),
+            Flare => (0.0, 0.0, 0.9),
+            Semaphore => (0.0, 0.0, 1.0),
+            Megaphone => (0.0, 0.0, 1.0),
+            Daisy => (0.0, 0.4, 1.0),
+            DeskBell => (0.0, 0.0, 1.0),
+            Rocking => (1.0, 1.0, 1.0),
+            Bobbing => (1.0, 1.0, 1.0),
+            DeepBreath => (0.8, 1.0, 0.8),
+            Daydream => (0.5, 1.2, 0.0),
+            SlowBlink => (0.6, 1.0, 0.6),
+            Settle => (0.5, 1.2, 0.4),
+            TallLook => (0.9, 0.7, 1.2),
+            NodOff => (0.0, 1.0, 0.4),
+            LittleWave => (0.2, 0.4, 1.2),
+            SwingFeet => (0.5, 1.0, 0.8),
+            HeadTilt => (0.9, 0.8, 1.0),
+            Mote => (0.5, 1.0, 0.4),
         };
         match mood {
             Working => w,
@@ -717,21 +910,105 @@ impl Act {
             StretchBack => "STRETCH",
             Sing => "SINGING",
             PartyHorn => "PARTY HORN",
+            Slinky => "SLINKY",
+            LavaLamp => "LAVA LAMP",
+            Periscope => "PERISCOPE",
+            Frozen => "FROZEN",
+            InvisibleBox => "INVISIBLE BOX",
+            Headwind => "HEADWIND",
+            Boomerang => "BOOMERANG",
+            Magnet => "MAGNET",
+            Rewind => "REWIND",
+            Plates => "SPINNING PLATES",
+            Cannonball => "CANNONBALL",
+            Unicycle => "UNICYCLE",
+            Fireflies => "FIREFLY JAR",
+            Ducklings => "DUCKLINGS",
+            CatNap => "CAT NAP",
+            FlySnack => "FLY SNACK",
+            ShadowPuppets => "SHADOW PUPPETS",
+            Mirror => "MIRROR",
+            ChainReaction => "CHAIN REACTION",
+            Spotlight => "SPOTLIGHT",
+            JackBox => "JACK IN THE BOX",
+            Vending => "VENDING MACHINE",
+            ClawMachine => "CLAW MACHINE",
+            Conveyor => "CONVEYOR BELT",
+            Pottery => "POTTERY",
+            PuzzleCube => "PUZZLE CUBE",
+            BugHunt => "BUG HUNT",
+            Moles => "WHACK A MOLE",
+            Traffic => "TRAFFIC",
+            TrainSet => "TRAIN SET",
+            Sandcastle => "SANDCASTLE",
+            DeepDive => "DEEP DIVE",
+            HangGlider => "HANG GLIDER",
+            Hammock => "HAMMOCK",
+            Chimes => "WIND CHIMES",
+            HighDive => "HIGH DIVE",
+            Sunbathe => "SUNBATHING",
+            Measure => "MEASURE",
+            WallBall => "WALL BALL",
+            Poster => "POSTER",
+            Hourglass => "HOURGLASS",
+            Cobwebs => "COBWEBS",
+            Flare => "FLARE",
+            Semaphore => "FLAG SIGNALS",
+            Megaphone => "MEGAPHONE",
+            Daisy => "DAISY",
+            DeskBell => "DESK BELL",
+            Rocking => "ROCKING",
+            Bobbing => "BOBBING",
+            DeepBreath => "DEEP BREATH",
+            Daydream => "DAYDREAM",
+            SlowBlink => "SLOW BLINK",
+            Settle => "SETTLE IN",
+            TallLook => "TALL LOOK",
+            NodOff => "NODDING OFF",
+            LittleWave => "LITTLE WAVE",
+            SwingFeet => "SWINGS ITS FEET",
+            HeadTilt => "HEAD TILT",
+            Mote => "SPECK OF DUST",
         }
     }
 }
 
-/// Choose the next activity for a mood: weighted by fit, never one this blob did
-/// recently, and preferably not one any blob did recently or is doing now.
-pub fn pick(mood: Mood, mine: &[Act], others: &[Act], doing: &[Act], r: f32) -> Act {
-    let fits = |a: &Act| a.weight(mood) > 0.0;
-    let mut pool: Vec<Act> = ALL.iter().copied().filter(|a| fits(a) && !mine.contains(a) && !others.contains(a) && !doing.contains(a)).collect();
-    if pool.is_empty() {
-        pool = ALL.iter().copied().filter(|a| fits(a) && !mine.contains(a)).collect();
-    }
-    if pool.is_empty() {
-        pool = ALL.iter().copied().filter(fits).collect();
-    }
+/// How many quiet activities a blob remembers doing.
+pub const QUIET: usize = 6;
+/// How many big activities a blob remembers doing, and all of them together.
+pub const MINE: usize = 30;
+pub const EVERYONES: usize = 45;
+/// How many things with no room nearby it can be left with, and still find one.
+const CHOICE: usize = 8;
+
+/// Everything from `all` that is not one of the latest. If that leaves too few
+/// to choose from, the oldest are forgotten, one at a time: from the first list
+/// until it is used up, then the next. A blob's own list goes first. It reaches
+/// back further, and the rest of it is in everyone's anyway.
+pub fn fresh<T: Copy + PartialEq>(all: &[T], latest: &[&[T]], choice: usize) -> Vec<T> {
+    let longest: usize = latest.iter().map(|l| l.len()).sum();
+    (0..=longest)
+        .map(|mut forget| {
+            let mut left = all.to_vec();
+            for l in latest {
+                let gone = forget.min(l.len());
+                forget -= gone;
+                left.retain(|x| !l[gone..].contains(x));
+            }
+            left
+        })
+        .find(|v| v.len() >= choice.min(all.len()))
+        .unwrap_or_default()
+}
+
+/// Choose the next activity for a mood, weighted by fit: nothing any blob is
+/// doing now, and nothing this blob, or any blob, did lately. Without `items`
+/// there is nothing in the bar to do things to. Those would never be done, so
+/// never be recent, and would crowd out the rest.
+pub fn pick(mood: Mood, quiet: bool, items: bool, mine: &[Act], others: &[Act], doing: &[Act], r: f32) -> Act {
+    let fits: Vec<Act> = ALL.iter().copied().filter(|a| a.quiet() == quiet && a.weight(mood) > 0.0 && (items || !a.at_item())).collect();
+    let free: Vec<Act> = fits.iter().copied().filter(|a| !doing.contains(a)).collect();
+    let pool = fresh(if free.is_empty() { &fits } else { &free }, &[mine, others], CHOICE);
     let total: f32 = pool.iter().map(|a| a.weight(mood)).sum();
     let mut x = r.clamp(0.0, 0.9999) * total;
     for a in &pool {
@@ -750,7 +1027,7 @@ pub fn solo(act: Act, c: &Ctx) -> Pose {
     let mut p = Pose::default();
     // Activities ease out in their last 0.3 s, so they always end at home, at rest.
     let end = 1.0 - seg(t, c.dur - 0.3, c.dur);
-    if let Some(q) = crate::more::solo(act, c).or_else(|| crate::breach::solo(act, c)) {
+    if let Some(q) = crate::more::solo(act, c).or_else(|| crate::breach::solo(act, c)).or_else(|| crate::stories::solo(act, c)).or_else(|| crate::calm::solo(act, c)) {
         p = q;
     } else {
     match act {
@@ -1472,10 +1749,9 @@ pub fn solo(act: Act, c: &Ctx) -> Pose {
             p.wob = Some(0.15);
         }
         LookAround => {
-            let g = if t < 0.5 { 0.0 } else if t < 1.5 { 1.4 } else if t < 2.6 { -1.4 } else { 0.0 };
+            let g = crate::stories::track(t, &[(0.3, 0.0), (0.9, 1.4), (1.8, 1.4), (2.6, -1.4), (3.6, -1.4), (4.2, 0.0)]);
             p.gaze = Some((g * c.face, -0.2));
             p.dx = g * c.face * cell * 0.7;
-            p.squash = thud(t, 0.5, 0.15) + thud(t, 1.5, 0.15) + thud(t, 2.6, 0.15);
         }
         Sneeze => {
             let build = smooth(seg(t, 0.0, 1.3));
@@ -1507,7 +1783,7 @@ pub fn solo(act: Act, c: &Ctx) -> Pose {
                 }
             }
             p.wide = t > 6.0 && t < 6.5;
-            p.lift = hop(t, 6.0, 6.4, r * 0.5);
+            p.lift = hop(t, 6.0, 6.5, r * 0.2);
         }
         Watch => {
             let raise = smooth(seg(t, 0.2, 0.6)) * (1.0 - smooth(seg(t, 2.0, 2.3)));
@@ -1923,6 +2199,49 @@ pub enum Group {
     Photo,
     Dominoes,
     Choir,
+    // The second batch, in `together`: pairs, then groups.
+    Fencing,
+    Waltz,
+    TinCans,
+    RockPaperScissors,
+    BananaPeel,
+    Present,
+    Chess,
+    Tandem,
+    SharedScarf,
+    Opposites,
+    Sticky,
+    SnackThief,
+    TrustFall,
+    Cradle,
+    ShellSwap,
+    DragonDance,
+    Rowing,
+    Huddle,
+    Blink,
+    Maypole,
+    Brigade,
+    Parachute,
+    RedLight,
+    Whispers,
+    Chairs,
+    MovieNight,
+    Limbo,
+    Pinata,
+    Blanket,
+    // Quiet ones, in `calm`: pairs, then groups.
+    LeanTogether,
+    Nudge,
+    Cushion,
+    LookTogether,
+    BreatheTogether,
+    WaveHello,
+    Boop,
+    HoldHands,
+    BackToBack,
+    SoftRipple,
+    HeadsTurn,
+    PassNudge,
 }
 
 impl Group {
@@ -1934,7 +2253,7 @@ impl Group {
             Group::Catch => 7.0,
             Group::Bump => 4.0,
             Group::Leapfrog => 5.0,
-            Group::Stack => 6.0,
+            Group::Stack => 11.0,
             Group::Chat => 6.0,
             Group::Tug => 6.0,
             Group::Hockey => 7.0,
@@ -1950,15 +2269,64 @@ impl Group {
             Group::Photo => 5.5,
             Group::Dominoes => 6.0,
             Group::Choir => 6.5,
+            Group::Fencing => 7.2,
+            Group::Waltz => 8.2,
+            Group::TinCans => 7.2,
+            Group::RockPaperScissors => 8.0,
+            Group::BananaPeel => 7.6,
+            Group::Present => 7.2,
+            Group::Chess => 9.0,
+            Group::Tandem => 8.2,
+            Group::SharedScarf => 7.8,
+            Group::Opposites => 7.0,
+            Group::Sticky => 6.8,
+            Group::SnackThief => 8.2,
+            Group::TrustFall => 8.0,
+            Group::Cradle => 7.4,
+            Group::ShellSwap => 9.2,
+            Group::DragonDance => 9.0,
+            Group::Rowing => 8.0,
+            Group::Huddle => 8.8,
+            Group::Blink => 7.6,
+            Group::Maypole => 9.2,
+            Group::Brigade => 8.2,
+            Group::Parachute => 8.0,
+            Group::RedLight => 9.2,
+            Group::Whispers => 8.2,
+            Group::Chairs => 9.0,
+            Group::MovieNight => 8.6,
+            Group::Limbo => 9.2,
+            Group::Pinata => 9.2,
+            Group::Blanket => 9.0,
+            Group::LeanTogether => 9.6,
+            Group::Nudge => 8.4,
+            Group::Cushion => 11.4,
+            Group::LookTogether => 8.2,
+            Group::BreatheTogether => 9.6,
+            Group::WaveHello => 6.0,
+            Group::Boop => 6.6,
+            Group::HoldHands => 9.0,
+            Group::BackToBack => 9.6,
+            Group::SoftRipple => 8.0,
+            Group::HeadsTurn => 8.4,
+            Group::PassNudge => 9.8,
         }
+    }
+    /// See `Act::quiet`. These are only for neighbours, who stroll over.
+    pub fn quiet(self) -> bool {
+        matches!(self, Group::Bump | Group::Stack | Group::Chat)
+            || matches!(self, Group::LeanTogether | Group::Nudge | Group::Cushion | Group::LookTogether | Group::BreatheTogether | Group::WaveHello | Group::Boop | Group::HoldHands | Group::BackToBack | Group::SoftRipple | Group::HeadsTurn | Group::PassNudge)
     }
     /// Two neighbours only, rather than everyone who is free.
     pub fn pair(self) -> bool {
-        matches!(self, Group::Catch | Group::Bump | Group::Leapfrog | Group::Stack | Group::Chat | Group::Tug | Group::Hockey | Group::Merge | Group::Sumo | Group::Seesaw | Group::Snowballs | Group::Copycat)
+        matches!(self, Group::LeanTogether | Group::Nudge | Group::Cushion | Group::LookTogether | Group::BreatheTogether | Group::WaveHello | Group::Boop | Group::HoldHands | Group::BackToBack)
+            || matches!(self, Group::Catch | Group::Bump | Group::Leapfrog | Group::Stack | Group::Chat | Group::Tug | Group::Hockey | Group::Merge | Group::Sumo | Group::Seesaw | Group::Snowballs | Group::Copycat)
+            || matches!(self, Group::Fencing | Group::Waltz | Group::TinCans | Group::RockPaperScissors | Group::BananaPeel | Group::Present | Group::Chess | Group::Tandem | Group::SharedScarf | Group::Opposites | Group::Sticky | Group::SnackThief | Group::TrustFall)
     }
     /// Fewest blobs it takes.
     pub fn min(self) -> usize {
-        if matches!(self, Group::JumpRope | Group::HideSeek | Group::Dominoes) { 3 } else { 2 }
+        let three = matches!(self, Group::SoftRipple | Group::HeadsTurn | Group::PassNudge | Group::Cradle | Group::ShellSwap | Group::DragonDance | Group::Rowing | Group::Huddle | Group::Maypole | Group::Brigade | Group::Parachute | Group::RedLight | Group::Whispers | Group::Chairs);
+        if three || matches!(self, Group::JumpRope | Group::HideSeek | Group::Dominoes) { 3 } else { 2 }
     }
     pub fn name(self) -> &'static str {
         match self {
@@ -1984,6 +2352,47 @@ impl Group {
             Group::Photo => "GROUP PHOTO",
             Group::Dominoes => "DOMINOES",
             Group::Choir => "CHOIR",
+            Group::Fencing => "FENCING",
+            Group::Waltz => "WALTZ",
+            Group::TinCans => "TIN CAN PHONE",
+            Group::RockPaperScissors => "ROCK PAPER SCISSORS",
+            Group::BananaPeel => "BANANA PEEL",
+            Group::Present => "PRESENT",
+            Group::Chess => "CHESS",
+            Group::Tandem => "TANDEM BIKE",
+            Group::SharedScarf => "SHARED SCARF",
+            Group::Opposites => "OPPOSITES ATTRACT",
+            Group::Sticky => "STUCK TOGETHER",
+            Group::SnackThief => "SNACK THIEF",
+            Group::TrustFall => "TRUST FALL",
+            Group::Cradle => "NEWTON'S CRADLE",
+            Group::ShellSwap => "SHELL SWAP",
+            Group::DragonDance => "DRAGON DANCE",
+            Group::Rowing => "ROWING",
+            Group::Huddle => "HUDDLE",
+            Group::Blink => "BLINK IN TIME",
+            Group::Maypole => "MAYPOLE",
+            Group::Brigade => "BUCKET BRIGADE",
+            Group::Parachute => "PARACHUTE",
+            Group::RedLight => "RED LIGHT GREEN LIGHT",
+            Group::Whispers => "WHISPERS",
+            Group::Chairs => "MUSICAL CHAIRS",
+            Group::MovieNight => "MOVIE NIGHT",
+            Group::Limbo => "LIMBO",
+            Group::Pinata => "PINATA",
+            Group::Blanket => "ONE BLANKET",
+            Group::LeanTogether => "LEAN TOGETHER",
+            Group::Nudge => "NUDGE",
+            Group::Cushion => "CUSHION",
+            Group::LookTogether => "LOOK TOGETHER",
+            Group::BreatheTogether => "BREATHE TOGETHER",
+            Group::WaveHello => "WAVE HELLO",
+            Group::Boop => "BOOP",
+            Group::HoldHands => "HOLD HANDS",
+            Group::BackToBack => "BACK TO BACK",
+            Group::SoftRipple => "SOFT RIPPLE",
+            Group::HeadsTurn => "HEADS TURN",
+            Group::PassNudge => "PASS A NUDGE",
         }
     }
 }
@@ -1991,6 +2400,10 @@ impl Group {
 pub const GROUPS: &[Group] = &[
     Group::Dance, Group::Wave, Group::Conga, Group::Catch, Group::Bump, Group::Leapfrog, Group::Stack, Group::Chat, Group::Tug,
     Group::Hockey, Group::Campfire, Group::Tag, Group::Merge, Group::Sumo, Group::Seesaw, Group::JumpRope, Group::HideSeek, Group::Snowballs, Group::Copycat, Group::Photo, Group::Dominoes, Group::Choir,
+    Group::Fencing, Group::Waltz, Group::TinCans, Group::RockPaperScissors, Group::BananaPeel, Group::Present, Group::Chess, Group::Tandem,
+    Group::SharedScarf, Group::Opposites, Group::Sticky, Group::SnackThief, Group::TrustFall, Group::Cradle, Group::ShellSwap, Group::DragonDance,
+    Group::Rowing, Group::Huddle, Group::Blink, Group::Maypole, Group::Brigade, Group::Parachute, Group::RedLight, Group::Whispers,
+    Group::Chairs, Group::MovieNight, Group::Limbo, Group::Pinata, Group::Blanket,    Group::LeanTogether, Group::Nudge, Group::Cushion, Group::LookTogether, Group::BreatheTogether, Group::WaveHello, Group::Boop, Group::HoldHands, Group::BackToBack, Group::SoftRipple, Group::HeadsTurn, Group::PassNudge,
 ];
 
 /// One frame of a group activity for member `idx` of `homes.len()`, sorted left to right.
@@ -2004,7 +2417,7 @@ pub fn group(kind: Group, c: &Ctx, idx: usize, homes: &[f32]) -> Pose {
     let other = homes.get(1 - idx.min(1)).copied().unwrap_or(c.home);
     let toward = (other - c.home).signum();
     let gap = (other - c.home).abs();
-    if let Some(q) = crate::more::group(kind, c, idx, homes) {
+    if let Some(q) = crate::more::group(kind, c, idx, homes).or_else(|| crate::together::group(kind, c, idx, homes)).or_else(|| crate::calm::group(kind, c, idx, homes)) {
         p = q;
     } else {
     match kind {
@@ -2082,11 +2495,11 @@ pub fn group(kind: Group, c: &Ctx, idx: usize, homes: &[f32]) -> Pose {
             let reach = (gap / 2.0 - r * 0.8).max(0.0);
             let go = smooth(seg(t, 0.2, 1.2)) * (1.0 - smooth(seg(t, 1.6, 2.6)));
             p.dx = toward * reach * go;
-            p.lift = hop(t, 0.6, 1.3, r * 0.8) + hop(t, 2.0, 2.6, r * 0.4);
-            p.squash = if t > 1.2 && t < 1.6 { -0.35 } else { 0.0 };
+            p.lift = hop(t, 0.6, 1.3, r * 0.3) + hop(t, 2.0, 2.6, r * 0.15);
+            p.squash = if t > 1.2 && t < 1.6 { -0.2 } else { 0.0 };
             p.p = (t > 1.2 && t < 1.6).then_some(3.0);
             if idx == 0 && t > 1.25 && t < 1.9 {
-                p.props.push(Prop::Spr { s: BIG_STAR, x: (c.home + other) / 2.0, y: c.ground - r * 1.8, flip: false, tint: YELLOW, front: true });
+                p.props.push(Prop::Spr { s: STAR, x: (c.home + other) / 2.0, y: c.ground - r * 1.8, flip: false, tint: YELLOW, front: true });
             }
             p.gaze = Some((toward * 1.3, 0.0));
             p.open = (t > 2.6).then_some(0.5);
@@ -2112,17 +2525,16 @@ pub fn group(kind: Group, c: &Ctx, idx: usize, homes: &[f32]) -> Pose {
         Group::Stack => {
             let climber = idx == 0;
             if climber {
-                let on = smooth(seg(t, 0.5, 1.3));
-                let off = smooth(seg(t, 4.3, 5.1));
-                p.dx = toward * gap * (on - off);
-                let perch = r * 1.6 * (on - off);
-                p.lift = perch.max(0.0) + hop(t, 0.5, 1.3, r * 1.2) + hop(t, 4.3, 5.1, r * 1.2) + (t * 3.0).sin() * cell * 0.5 * (on - off);
-                p.squash = thud(t, 1.3, 0.3) + thud(t, 5.1, 0.3);
-                p.gaze = Some(((t * 1.3).sin() * 1.2, -0.6));
-                p.wide = t > 1.3 && t < 2.0;
+                let on = smooth(seg(t, 0.5, 3.7));
+                let off = smooth(seg(t, 7.3, 10.5));
+                let there = on - off;
+                p.dx = toward * gap * there;
+                p.lift = r * 1.25 * smooth(seg(there, 0.3, 0.8)) + (t * 2.0).sin() * cell * 0.4 * held(t, 3.7, 4.2, 6.8, 7.3);
+                p.squash = 0.1 * there;
+                p.gaze = Some(((t * 1.0).sin() * 1.1, -0.5));
             } else {
-                let load = smooth(seg(t, 1.2, 1.4)) * (1.0 - smooth(seg(t, 4.3, 4.5)));
-                p.squash = 0.4 * load + 0.06 * (t * 3.0).sin() * load;
+                let load = held(t, 2.4, 3.6, 7.4, 8.6);
+                p.squash = 0.42 * load + 0.04 * (t * 2.0).sin() * load;
                 p.gaze = Some((0.0, -1.0));
                 p.open = (load > 0.5).then_some(0.5);
             }
@@ -2243,7 +2655,7 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         for i in 0..200 {
             let r = ((i as f32 * 12.9898).sin() * 43758.547).fract().abs();
-            let a = pick(Mood::Working, &mine, &[], &[], r);
+            let a = pick(Mood::Working, false, true, &mine, &[], &[], r);
             assert!(!mine.contains(&a), "repeated {:?} within ten picks", a);
             seen.insert(a);
             mine.push(a);
@@ -2252,6 +2664,80 @@ mod tests {
             }
         }
         assert!(seen.len() >= 25, "only {} different working activities came up", seen.len());
+    }
+
+    /// In every mood, with the longer memory, and several blobs at it.
+    #[test]
+    fn nothing_comes_round_again_soon() {
+        let moods = [Mood::Working, Mood::Relaxed, Mood::Impatient];
+        for (mood, items) in moods.into_iter().flat_map(|m| [(m, true), (m, false)]) {
+            let fits = ALL.iter().filter(|a| !a.quiet() && a.weight(mood) > 0.0 && (items || !a.at_item())).count();
+            let (mut mine, mut all): (Vec<Vec<Act>>, Vec<Act>) = (vec![vec![]; 3], vec![]);
+            for i in 0..600 {
+                let r = ((i as f32 * 12.9898).sin() * 43758.547).fract().abs();
+                let a = pick(mood, false, items, &mine[i % 3], &all, &[], r);
+                assert!(items || !a.at_item(), "{a:?} with nothing to do it to");
+                // With this many to choose from, it is at least this long.
+                let gap = EVERYONES.min(fits - CHOICE);
+                assert!(!all[all.len().saturating_sub(gap)..].contains(&a), "{a:?} again within {gap} of {fits}");
+                all.push(a);
+                mine[i % 3].push(a);
+                if all.len() > EVERYONES {
+                    all.remove(0);
+                }
+                if mine[i % 3].len() > MINE {
+                    mine[i % 3].remove(0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_oldest_are_forgotten_first() {
+        let all = [1, 2, 3, 4, 5];
+        assert_eq!(fresh(&all, &[&[], &[]], 2), all);
+        assert_eq!(fresh(&all, &[&[1, 2], &[3]], 2), [4, 5]);
+        // Too few left, so the oldest come back: 1, then 2.
+        assert_eq!(fresh(&all, &[&[1, 2, 3, 4], &[]], 2), [1, 5]);
+        assert_eq!(fresh(&all, &[&[1, 2, 3, 4, 5]], 2), [1, 2]);
+        assert_eq!(fresh(&[7], &[&[7]], 8), [7], "better than nothing");
+        // Its own, older ones come back before anything everyone did lately.
+        assert_eq!(fresh(&all, &[&[1, 2, 4], &[3, 4, 5]], 2), [1, 2]);
+        assert_eq!(fresh(&all, &[&[1, 4], &[2, 3, 4, 5]], 2), [1, 2]);
+    }
+
+    /// ANIMATIONS.md lists everything once, and no two are the same thing.
+    #[test]
+    fn every_animation_is_in_the_table_and_unlike_the_others() {
+        let table = include_str!("../ANIMATIONS.md");
+        let section = |from: &str, to: &str| -> Vec<Vec<&str>> {
+            let part = table.split(&format!("\n## {from}\n")).nth(1).unwrap().split(&format!("\n## {to}\n")).next().unwrap();
+            let rows = part.lines().filter(|l| l.starts_with("| ") && !l.starts_with("| Animation "));
+            rows.map(|l| l.trim_matches('|').split('|').map(str::trim).collect()).collect()
+        };
+        let (solos, pairs, groups) = (section("Solo", "Pairs"), section("Pairs", "Groups"), section("Groups", "Other animations"));
+        let names = |rows: &[Vec<&str>]| {
+            let mut v: Vec<String> = rows.iter().map(|r| r[0].to_string()).collect();
+            v.sort();
+            v
+        };
+        let sorted = |mut v: Vec<String>| {
+            v.sort();
+            v
+        };
+        assert_eq!(names(&solos), sorted(ALL.iter().map(|a| a.name().to_string()).collect()));
+        assert_eq!(names(&pairs), sorted(GROUPS.iter().filter(|g| g.pair()).map(|g| g.name().to_string()).collect()));
+        assert_eq!(names(&groups), sorted(GROUPS.iter().filter(|g| !g.pair()).map(|g| g.name().to_string()).collect()));
+        let mut seen = std::collections::HashMap::new();
+        for row in solos.iter().chain(&pairs).chain(&groups) {
+            assert!(row.len() == 4 && row.iter().all(|cell| !cell.is_empty()), "{row:?}");
+            if let Some(other) = seen.insert((row[1], row[2]), row[0]) {
+                panic!("{} and {other} move the same way with the same things", row[0]);
+            }
+            if let Some(other) = seen.insert(("story", row[3]), row[0]) {
+                panic!("{} and {other} have the same story", row[0]);
+            }
+        }
     }
 
     #[test]

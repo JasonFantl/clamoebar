@@ -17,6 +17,8 @@ const CANNON: Sprite = &[".ddddd.", ".dkkkd.", ".ddddd.", ".ddddd.", "bbdddbb", 
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Trip {
+    /// Slow and even. How blobs get about most of the time.
+    Stroll,
     /// Little hops.
     Walk,
     /// Turn into a square and tumble.
@@ -47,8 +49,10 @@ pub enum Trip {
     Tunnel,
 }
 
-pub const ALONG: &[Trip] = &[Trip::Walk, Trip::Roll, Trip::Skate, Trip::Golf];
+pub const ALONG: &[Trip] = &[Trip::Stroll, Trip::Walk, Trip::Roll, Trip::Skate, Trip::Golf];
 pub const ACROSS: &[Trip] = &[Trip::Monkey, Trip::Gecko, Trip::Swing, Trip::Zipline, Trip::Drift, Trip::Ooze, Trip::Vault];
+/// The slower, quieter ways across, for when they are just roaming.
+pub const SLIP: &[Trip] = &[Trip::Monkey, Trip::Gecko, Trip::Ooze];
 pub const OVER: &[Trip] = &[Trip::Rocket, Trip::Cannon, Trip::Tunnel];
 
 /// Getting out of the bar, and back in.
@@ -67,6 +71,7 @@ impl Trip {
     /// Worth it for a trip this long, in blob radii?
     pub fn suits(self, radii: f32) -> bool {
         match self {
+            Trip::Stroll => true,
             Trip::Walk => radii < 16.0,
             Trip::Golf => radii > 14.0,
             Trip::Roll | Trip::Skate => radii > 7.0,
@@ -82,6 +87,7 @@ impl Trip {
     fn cruise(self, dist: f32) -> f32 {
         let d = dist.abs();
         match self {
+            Trip::Stroll => 1.2 + d / 22.0,
             Trip::Walk => 0.3 + d / 42.0,
             Trip::Roll => 0.4 + d / 85.0,
             Trip::Skate => 0.5 + d / 110.0,
@@ -102,7 +108,7 @@ impl Trip {
     pub fn duration(self, dist: f32) -> f32 {
         self.cruise(dist)
             + match self {
-                Trip::Walk => 0.0,
+                Trip::Stroll | Trip::Walk => 0.0,
                 Trip::Roll => 0.3,
                 Trip::Monkey | Trip::Gecko | Trip::Swing | Trip::Zipline | Trip::Drift | Trip::Ooze => DROP * 2.0 + 0.4,
                 Trip::Vault => 1.6,
@@ -245,6 +251,18 @@ pub fn travel(kind: Trip, c: &Ctx, dist: f32) -> Pose {
             if t > land + 0.1 && t < land + 0.6 {
                 p.props.push(c.spr(STAR, dist, c.head() + cell).front().noflip());
             }
+        }
+        Trip::Stroll => {
+            let u = seg(t, 0.0, cruise);
+            // Off gently, then at an even pace, so a long way is no faster.
+            let ease = (1.0 / cruise).min(0.4);
+            let v = 1.0 / (1.0 - ease);
+            let at = |u: f32| if u < ease { v * u * u / (2.0 * ease) } else { v * (u - ease / 2.0) };
+            let across = if u > 0.5 { 1.0 - at(1.0 - u) } else { at(u) };
+            p.dx = dist * across;
+            let on = (u * 6.0).min((1.0 - u) * 6.0).min(1.0);
+            p.squash = 0.05 * (across * dist.abs() / r * 2.6).sin() * on;
+            p.gaze = Some((f * 0.9, 0.0));
         }
         Trip::Walk => {
             let u = seg(t, 0.0, cruise);

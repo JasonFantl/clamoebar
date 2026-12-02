@@ -17,7 +17,10 @@
 //!   CLAMOEBAR_BAR_PIXEL  logical pixels per blob pixel in the bar (default 2)
 //!   CLAMOEBAR_PIXEL   logical pixels per blob pixel out on the screen (default 3)
 //!   CLAMOEBAR_STAY    1 = same as CLAMOEBAR_SHOWS=0
-//!   CLAMOEBAR_SOCIAL  average seconds between group activities (default 45)
+//!   CLAMOEBAR_BIG     average seconds from the start of one big animation to the next, for
+//!                     all the blobs together (default 30; 0 = no limit, so a very busy bar)
+//!   CLAMOEBAR_SOCIAL  average seconds between quiet moments together (default 45; 0 = they
+//!                     never meet up, not for big things either)
 //!   CLAMOEBAR_SHOWS   0 = never leave the bar, not even for a moment on finishing
 //!   CLAMOEBAR_FPS     frames a second in the bar, 5 to 60 (default 20). Shows always get
 //!                     at least 30. This is most of the CPU use, mainly in the compositor
@@ -25,6 +28,8 @@
 //!   CLAMOEBAR_LONG    seconds of work that earn a big show instead of a quick peek (default 120)
 //!   CLAMOEBAR_NAG     seconds a prompt waits before its blob knocks on the screen (default 0: never)
 //!   CLAMOEBAR_SLEEP   seconds after finishing before a blob falls asleep (default 180)
+//!   CLAMOEBAR_FORGET  seconds asleep before a blob leaves the bar, until its session does
+//!                     something again (default 3600; 0 = never)
 //!   CLAMOEBAR_LOG     1 = print each hook event received (names and ids, never prompts)
 //!   CLAMOEBAR_BACKEND auto (default), wayland (layer-shell) or x11 (GNOME, through Xwayland)
 //!   CLAMOEBAR_SCALE   x11 only: device pixels per logical pixel (default 1)
@@ -33,12 +38,15 @@
 mod activities;
 mod breach;
 mod blob;
+mod calm;
 mod cosmic;
 mod font;
 mod more;
 mod scene;
 mod space;
 mod state;
+mod stories;
+mod together;
 mod transcript;
 mod travel;
 mod x11;
@@ -84,6 +92,7 @@ use std::io::Read;
 use std::time::{Duration, Instant};
 
 const BTN_LEFT: u32 = 0x110;
+const BTN_RIGHT: u32 = 0x111;
 const DEFAULT_OPEN: &str = r#"
 # From a terminal or the desktop app: never resume the same session a second
 # time in VS Code. On COSMIC, cosmic.rs brings up its window instead.
@@ -151,7 +160,8 @@ fn main() {
         packed: false,
         r_bar: env_num("CLAMOEBAR_BAR_R", bar_h as f32 * 0.28).clamp(3.0, 100.0),
         r_out: env_num("CLAMOEBAR_R", 26.0f32).clamp(6.0, 200.0),
-        social: env_num("CLAMOEBAR_SOCIAL", 45.0f32).max(5.0),
+        social: Some(env_num("CLAMOEBAR_SOCIAL", 45.0f32)).filter(|s| *s > 0.0).map_or(scene::NEVER, |s| s.max(5.0)),
+        big: env_num("CLAMOEBAR_BIG", 30.0f32).max(0.0),
         shows: env_num("CLAMOEBAR_SHOWS", 1) == 1 && env_num("CLAMOEBAR_STAY", 0) != 1,
     };
     let demo_mode = args.iter().any(|a| a == "--demo");
@@ -169,6 +179,7 @@ fn main() {
 
     let world = World {
         sleep_after: Duration::from_secs(sleep_after),
+        leave_after: Some(env_num("CLAMOEBAR_FORGET", 3600u64)).filter(|n| *n > 0).map(Duration::from_secs),
         long: Duration::from_secs(if demo_mode { 8 } else { env_num("CLAMOEBAR_LONG", 120u64) }),
         nag_after: Some(env_num("CLAMOEBAR_NAG", 0u64)).filter(|n| *n > 0).map(Duration::from_secs),
         ..World::default()
@@ -330,12 +341,16 @@ fn serve(server: tiny_http::Server, send: impl Fn(Value)) {
                 if let (Some(h), Some(o)) = (host, v.as_object_mut()) {
                     o.insert("clamoebar_host".into(), json!(h.value.as_str()));
                 }
+                let term = req.headers().iter().find(|h| h.field.equiv("X-Clamoebar-Term"));
+                if let (Some(t), Some(o)) = (term, v.as_object_mut()) {
+                    o.insert("clamoebar_term".into(), json!(t.value.as_str()));
+                }
                 if log {
                     // Never the prompt or tool input, only what drives the state.
                     let f = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("-").to_string();
                     eprintln!(
-                        "{} session={:.8} host={} agent={:.8} tool={} type={} source={} cwd={}",
-                        f("hook_event_name"), f("session_id"), f("clamoebar_host"), f("agent_id"),
+                        "{} session={:.8} host={} term={} agent={:.8} tool={} type={} source={} cwd={}",
+                        f("hook_event_name"), f("session_id"), f("clamoebar_host"), f("clamoebar_term"), f("agent_id"),
                         f("tool_name"), f("notification_type"), f("source"), f("cwd"),
                     );
                 }
@@ -510,10 +525,10 @@ impl App {
         let Some(s) = self.world.get(&id) else { return };
         // Your own click command always wins.
         if self.open_cmd == DEFAULT_OPEN && matches!(s.host.as_str(), "cli" | "claude-desktop") {
-            let (host, transcript) = (s.host.clone(), s.transcript.clone());
+            let (host, term, cwd, transcript) = (s.host.clone(), s.term.clone(), s.cwd.clone(), s.transcript.clone());
             // Off-thread, as it reads a file and waits for the compositor.
             std::thread::spawn(move || {
-                let Some(target) = cosmic::Target::of(&host, &transcript) else { return };
+                let Some(target) = cosmic::Target::of(&host, &term, &cwd, &transcript) else { return };
                 match cosmic::focus(&target) {
                     Ok(true) => {}
                     Ok(false) => eprintln!("clamoebar: not clear which window that session is in"),
@@ -710,6 +725,10 @@ impl PointerHandler for App {
                     if let Some(s) = self.world.sessions.iter_mut().find(|s| s.id == id) {
                         s.acked = true;
                     }
+                    // Right-click sends it off the bar until it does something.
+                    if button == BTN_RIGHT {
+                        self.world.dismiss(&id);
+                    }
                     self.kick();
                     if button == BTN_LEFT {
                         match (&self.activation, &self.seat) {
@@ -779,12 +798,12 @@ mod tests {
     }
 
     fn trail_scene(n: usize, event: &str) -> (Scene, World, Instant) {
-        let cfg = Config { bar_h: 32, cell_bar: 2, cell_out: 3, free: vec![(0.3, 1.0)], packed: true, r_bar: 9.0, r_out: 26.0, social: 1.0e9, shows: true };
+        let cfg = Config { bar_h: 32, cell_bar: 2, cell_out: 3, free: vec![(0.3, 1.0)], packed: true, r_bar: 9.0, r_out: 26.0, social: scene::NEVER, big: 0.0, shows: true };
         let mut sc = Scene::new(cfg);
         (sc.w, sc.h) = (480, 270);
         let mut world = World::default();
         let t0 = Instant::now();
-        for id in ["a", "b", "c"].iter().take(n) {
+        for id in ["a", "b", "c", "d", "e"].iter().take(n) {
             world.apply(&session_event(id, &format!("/w/{id}"), event, json!({})), t0);
         }
         world.sessions.iter_mut().for_each(|s| s.acked = true);
@@ -854,6 +873,93 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Something they share goes in front of all of them (or behind them all),
+    /// whatever order their sessions started in.
+    #[test]
+    fn shared_things_are_in_front_of_everyone() {
+        for ids in [["a", "b", "c"], ["c", "a", "b"], ["c", "b", "a"]] {
+            let (mut sc, mut world, t0) = trail_scene(3, "SessionStart");
+            for (k, id) in ids.iter().enumerate() {
+                sc.place(id, 150.0 + k as f32 * 45.0);
+            }
+            sc.force_group(activities::Group::Blanket, ids.map(String::from).to_vec());
+            for _ in 0..195 {
+                sc.step(&mut world, t0, 1.0 / 30.0);
+            }
+            let (w, h) = (sc.w, sc.h);
+            let mut buf = vec![0u8; (w * h * 4) as usize];
+            sc.draw(&mut Canvas { buf: &mut buf, w, h, s: 1 });
+            let is = |x: i32, y: i32, color: u32| buf[((y * w + x) * 4) as usize..][..4] == color.to_le_bytes();
+            // In front of their bodies, a row that is blanket from end to end.
+            // Below them, on the ground, nothing would ever cover it.
+            let full = (20..28).any(|y| (172..=218).all(|x| is(x, y, activities::BLUE) || is(x, y, activities::VIOLET)));
+            assert!(full, "someone is on top of the blanket with {ids:?}");
+        }
+    }
+
+    /// Eight moments of every activity and group act, on a 40 px bar.
+    /// GALLERY=DIR cargo test gallery. With GALLERY_ONLY=TEXT, only the ones
+    /// with that in their names.
+    #[test]
+    fn gallery() {
+        let Ok(dir) = std::env::var("GALLERY") else { return };
+        let only = std::env::var("GALLERY_ONLY").unwrap_or_default().to_uppercase();
+        const FRAMES: usize = 8;
+        let film = |name: &str, n: usize, x0: f32, (w, h): (i32, i32), dur: f32, start: &dyn Fn(&mut Scene)| {
+            if !name.contains(&only) {
+                return;
+            }
+            let (_, mut world, t0) = trail_scene(n, "SessionStart");
+            let cfg = Config { bar_h: 40, cell_bar: 2, cell_out: 3, free: vec![(0.0, 1.0)], packed: true, r_bar: 11.2, r_out: 26.0, social: scene::NEVER, big: 0.0, shows: true };
+            let mut sc = Scene::new(cfg);
+            (sc.w, sc.h) = (w, h.max(400));
+            sc.step(&mut world, t0, 0.0);
+            for (k, id) in ["a", "b", "c", "d", "e"].iter().take(n).enumerate() {
+                sc.place(id, x0 + k as f32 * 56.0);
+            }
+            start(&mut sc);
+            // Four across, with a gap between them.
+            let (gw, gh) = (w + 4, h + 4);
+            let (tw, th) = (gw * 4, gh * ((FRAMES as i32 + 3) / 4));
+            let mut all = vec![0x60u8; (tw * th * 4) as usize];
+            let total = (dur * 60.0) as usize;
+            let mut shot = 0;
+            for f in 0..total {
+                sc.step(&mut world, t0, 1.0 / 60.0);
+                if shot < FRAMES && f >= (total as f32 * (shot as f32 + 0.7) / (FRAMES as f32 + 0.4)) as usize {
+                    let mut buf = vec![0u8; (w * h * 4) as usize];
+                    let mut c = Canvas { buf: &mut buf, w, h, s: 1 };
+                    c.rect(0, 0, w, h, 0xFF46536B);
+                    c.rect(0, 0, w, 40, 0xFF1B1B1B);
+                    sc.draw(&mut c);
+                    let (ox, oy) = (shot as i32 % 4 * gw, shot as i32 / 4 * gh);
+                    for y in 0..h {
+                        let (from, to) = ((y * w * 4) as usize, (((oy + y) * tw + ox) * 4) as usize);
+                        all[to..to + (w * 4) as usize].copy_from_slice(&buf[from..from + (w * 4) as usize]);
+                    }
+                    shot += 1;
+                }
+            }
+            write_ppm(&format!("{dir}/{}.ppm", name.replace(' ', "_").replace('\'', "")), &all, tw, th);
+        };
+        for &act in activities::ALL {
+            let cfg_r = 11.2;
+            let c = activities::Ctx { t: 0.0, dur: act.duration(), r: cfg_r, cell: 2.0, home: 0.0, ground: 37.0, bar_h: 40.0, below: 360.0, face: 1.0, seed: 0.37, body: 0 };
+            let hangs = (0..60).any(|k| {
+                let p = activities::solo(act, &activities::Ctx { t: act.duration() * k as f32 / 60.0, ..c });
+                p.center.is_some_and(|at| at.1 > 45.0) || p.props.iter().any(|q| matches!(q, activities::Prop::Line { b, .. } if b.1 > 60.0) || matches!(q, activities::Prop::Disk { y, .. } | activities::Prop::Dot { y, .. } | activities::Prop::Spr { y, .. } if *y > 60.0))
+            });
+            let size = if hangs { (240, 240) } else { (240, 46) };
+            film(act.name(), 1, if hangs { 110.0 } else { 80.0 }, size, act.duration(), &|sc| sc.force_act("a", act, 1.0, 0.37));
+        }
+        for &g in activities::GROUPS {
+            let n = if g.pair() { 2 } else { 4 };
+            let (w, x0) = if g.pair() { (240, 92.0) } else { (330, 70.0) };
+            let ids: Vec<String> = ["a", "b", "c", "d"].iter().take(n).map(|s| s.to_string()).collect();
+            film(g.name(), n, x0, (w, 46), g.duration(), &|sc| sc.force_group(g, ids.clone()));
         }
     }
 
@@ -955,7 +1061,7 @@ mod tests {
         let big = std::env::temp_dir().join(format!("clamoebar-big-{}.json", std::process::id()));
         std::fs::write(&big, json!({"session_id": "x", "hook_event_name": "Stop", "tool_response": "x".repeat(5 << 20)}).to_string()).unwrap();
         let status = std::process::Command::new("curl")
-            .args(["-s", "-m", "5", "-o", "/dev/null", "-H", "Content-Type: application/json", "-H", header])
+            .args(["-s", "-m", "5", "-o", "/dev/null", "-H", "Content-Type: application/json", "-H", header, "-H", "X-Clamoebar-Term: vscode"])
             .args(["--data-binary", &format!("@{}", big.display())])
             .arg(format!("http://{addr}/hook"))
             .status()
@@ -975,5 +1081,6 @@ mod tests {
         let got = got.unwrap();
         assert_eq!(got["hook_event_name"], "Stop");
         assert_eq!(got["clamoebar_host"], "cli", "from {header}");
+        assert_eq!(got["clamoebar_term"], "vscode");
     }
 }

@@ -40,6 +40,30 @@ const KID_CLAIM: f32 = 9.0;
 const KID_ACTS: f32 = 7.0;
 /// Give up on a meeting if not everyone has arrived by now.
 const GATHER_S: f32 = 25.0;
+/// The same, when they only stroll.
+const STROLL_UP_S: f32 = 45.0;
+
+/// Calm between big things, however late the next one is.
+const BREATHER_S: f32 = 8.0;
+/// Average seconds between slipping past things, for everyone together.
+const ROAM_S: f32 = 14.0;
+
+/// How to set off for somewhere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Manner {
+    /// Slowly along the bar if the way is clear. If not, some low-key way past
+    /// what is there.
+    Roam,
+    /// Slowly along the bar, or not at all.
+    Stroll,
+    /// On foot along the bar, or not at all.
+    Walk,
+    /// On foot if the way is clear. If not, some way past what is there. Only
+    /// for getting somewhere it has to be.
+    Plain,
+    /// Any way that suits. That is a big thing in itself.
+    Fancy,
+}
 const MAX_KIDS: usize = 6;
 /// How far subagents roam from where the first one budded, in bar radii.
 const KID_RANGE: f32 = 5.5;
@@ -49,6 +73,9 @@ const LEAP_S: f32 = 0.55;
 const FADE_S: f32 = 0.8;
 /// Every handoff between two poses is blended over this long.
 const BLEND_S: f32 = 0.35;
+
+/// For `Config::social`.
+pub const NEVER: f32 = 1.0e9;
 
 pub struct Config {
     /// Height of the top panel, logical pixels.
@@ -64,8 +91,13 @@ pub struct Config {
     /// Blob radius in the bar and out on the screen, logical pixels.
     pub r_bar: f32,
     pub r_out: f32,
-    /// Average seconds between group activities.
+    /// Average seconds between quiet moments together, or `NEVER` for no
+    /// meeting up at all.
     pub social: f32,
+    /// Average seconds from one big thing to the next, for everyone together,
+    /// counted from start to start. With 0 they
+    /// do not take turns at all, and the bar is as busy as it can be.
+    pub big: f32,
     /// Put on screen-wide shows (a session finished, or a prompt was left waiting).
     pub shows: bool,
 }
@@ -248,7 +280,7 @@ pub struct Amoeba {
     /// The last few ways it got around, so it picks another.
     last_trips: Vec<Trip>,
     /// On its way to the edge of something to cross it: 1 right, -1 left.
-    crossing: Option<f32>,
+    crossing: Option<(f32, Manner)>,
     /// Just crossed: get away from the edge, so others can use it.
     move_along: bool,
     /// What to do on arriving.
@@ -300,9 +332,10 @@ pub struct Amoeba {
     props: Vec<Prop>,
     /// Extra balls of its own stuff the activity asks for.
     extras: Vec<acts::Extra>,
-    /// Until the next thing to do, and the next little stroll.
+    /// Until the next thing to do.
     idle_left: f32,
-    pause: f32,
+    /// The quiet things it did lately, newest last.
+    recent_quiet: Vec<Act>,
     sleep_t: f32,
     compact_t: f32,
     show: Option<ShowRun>,
@@ -373,9 +406,25 @@ pub struct Scene {
     /// Where the cursor is, while it is over a blob or its tag.
     pub pointer: Option<(f32, f32)>,
     group: Option<GroupRun>,
+    /// Until the next quiet moment together.
     group_in: f32,
     group_n: u32,
-    last_group: Option<Group>,
+    /// Since the last big thing started, how long after it the next is due,
+    /// and how much of it is left. Big things are paced for the whole bar, so
+    /// that more sessions do not make it busier.
+    big_ago: f32,
+    big_every: f32,
+    big_left: f32,
+    /// Whether the next one is to do together.
+    big_together: bool,
+    big_n: u32,
+    /// Until someone may next slip past the clock or a neighbour, how much is
+    /// left of the last time, and how many there have been.
+    roam_in: f32,
+    roam_left: f32,
+    roam_n: u32,
+    /// What they did together lately, newest last.
+    recent_groups: Vec<Group>,
     /// Activities started recently by anyone, so blobs do not copy each other.
     recent: Vec<Act>,
     /// Where the things in the bar are, when known. Blobs use everything in
@@ -435,8 +484,8 @@ fn colors(s: &Session) -> (u32, u32, u32, f32) {
 
 impl Scene {
     pub fn new(cfg: Config) -> Self {
-        let group_in = cfg.social * 0.5;
-        Scene { amoebas: vec![], w: 0, h: 0, cfg, hovered: None, pointer: None, group: None, group_in, group_n: 0, last_group: None, recent: vec![], items: vec![], only_show: None }
+        let (group_in, cfg_big) = (cfg.social * 0.5, cfg.big);
+        Scene { amoebas: vec![], w: 0, h: 0, cfg, hovered: None, pointer: None, group: None, group_in, group_n: 0, big_ago: 0.0, big_every: cfg_big * 0.5, big_left: 0.0, big_together: false, big_n: 0, roam_in: 5.0, roam_left: 0.0, roam_n: 0, recent_groups: vec![], recent: vec![], items: vec![], only_show: None }
     }
 
     fn bar_ground(&self) -> f32 {
@@ -467,7 +516,7 @@ impl Scene {
 
     /// Go over or under whatever is next in this direction (the clock, say).
     /// Goes up to its edge first, then across.
-    fn cross(&mut self, i: usize, dir: f32) -> bool {
+    fn cross(&mut self, i: usize, dir: f32, manner: Manner) -> bool {
         let rest = REST * self.cfg.r_bar;
         let x = self.amoebas[i].x;
         let zones = self.zones();
@@ -484,33 +533,37 @@ impl Scene {
         // and then, go past them too.
         let slack = rest + self.cfg.r_bar;
         if (from - near).abs() > slack || (to - far).abs() > slack {
-            let off = self.roll(i) < 0.1 && self.go(i, to, false);
+            // Roaming is when they do get past each other.
+            let odds = if manner == Manner::Roam { 0.6 } else { 0.1 };
+            let off = self.roll(i) < odds && self.go(i, to, manner);
             self.amoebas[i].move_along = off;
             return off;
         }
         if (x - from).abs() < self.cfg.r_bar {
-            let off = self.go(i, to, false);
+            let off = self.go(i, to, manner);
             self.amoebas[i].move_along = off;
             return off;
         }
-        let off = self.go(i, from, false);
+        let off = self.go(i, from, if manner == Manner::Roam { Manner::Stroll } else { Manner::Walk });
         if off {
-            self.amoebas[i].crossing = Some(dir);
+            self.amoebas[i].crossing = Some((dir, manner));
         }
         off
     }
 
-    /// Set off for somewhere, with nobody waiting. If that is past something
-    /// like the clock, go to its edge first, so getting past it can be seen.
+    /// Walk somewhere, with nobody waiting. If that is past something like the
+    /// clock, go to its edge first, so getting past it can be seen. Not past
+    /// other blobs: a rocket ride just to get to something else that is big
+    /// would be two big things in a row.
     fn amble(&mut self, i: usize, to: f32) -> bool {
         let x = self.amoebas[i].x;
         let zones = self.zones();
         let zone = |x: f32| zones.iter().position(|z| x >= z.0 - 0.5 && x <= z.1 + 0.5);
         if zone(x) != zone(to) {
             // It only goes as far as the other side.
-            return self.cross(i, (to - x).signum());
+            return self.cross(i, (to - x).signum(), Manner::Fancy);
         }
-        self.go(i, to, false)
+        self.go(i, to, Manner::Walk)
     }
 
     /// Everything claimed by anyone but these, plus the group's meeting place
@@ -581,7 +634,7 @@ impl Scene {
 
     /// Set off for `to`, if there is a way. Along the bar if nothing is in the
     /// way, or over or under it if something is.
-    fn go(&mut self, i: usize, to: f32, stroll: bool) -> bool {
+    fn go(&mut self, i: usize, to: f32, manner: Manner) -> bool {
         let unit = self.cfg.r_bar;
         let rest = REST * unit;
         let (x, last, with_kids) = {
@@ -594,12 +647,12 @@ impl Scene {
         let taken = self.taken(&[&self.amoebas[i].id]);
         let nobody = !taken.iter().any(|t| overlaps(*t, path));
         let clear = nobody && self.zones().iter().any(|z| path.0 >= z.0 - 0.5 && path.1 <= z.1 + 0.5);
-        if taken.iter().any(|t| overlaps(*t, target)) {
+        if taken.iter().any(|t| overlaps(*t, target)) || (matches!(manner, Manner::Stroll | Manner::Walk) && !clear) {
             return false;
         }
         let mut ways: Vec<Trip> = vec![];
         if clear {
-            ways.extend(travel::ALONG.iter().filter(|k| k.suits(radii)));
+            ways.extend(travel::ALONG.iter().filter(|k| **k != Trip::Stroll && k.suits(radii)));
         }
         // Its subagents could not follow it out of the bar.
         if !with_kids && (!clear || radii > 14.0) {
@@ -611,8 +664,26 @@ impl Scene {
                 ways.extend(travel::OVER);
             }
         }
-        if stroll && clear {
-            ways = vec![Trip::Walk];
+        match manner {
+            Manner::Roam if clear => ways = vec![Trip::Stroll],
+            Manner::Roam if with_kids => return false,
+            Manner::Roam => {
+                ways = if nobody { travel::SLIP.iter().filter(|k| k.suits(radii)).copied().collect() } else { vec![] };
+                if ways.is_empty() {
+                    ways.push(Trip::Tunnel);
+                }
+            }
+            Manner::Stroll => ways = vec![Trip::Stroll],
+            Manner::Walk => ways = vec![Trip::Walk],
+            Manner::Plain if clear => ways = vec![Trip::Walk],
+            // Getting past things has its own turns. These have only this one.
+            Manner::Fancy if clear => {
+                let along = |k: &&Trip| !matches!(k, Trip::Stroll | Trip::Walk) && k.suits(radii);
+                if travel::ALONG.iter().any(|k| along(&k)) {
+                    ways = travel::ALONG.iter().filter(along).copied().collect();
+                }
+            }
+            _ => {}
         }
         if ways.iter().any(|k| !last.contains(k)) {
             ways.retain(|k| !last.contains(k));
@@ -622,13 +693,20 @@ impl Scene {
         }
         let kind = ways[(self.roll(i) * ways.len() as f32) as usize % ways.len()];
         let c = &mut self.amoebas[i];
-        if !stroll {
+        if !matches!(kind, Trip::Stroll | Trip::Walk) {
             c.last_trips.push(kind);
             if c.last_trips.len() > 3 {
                 c.last_trips.remove(0);
             }
         }
         c.trip = Some(TripRun { id: c.picks, kind, t: 0.0, to });
+        if manner == Manner::Roam && kind != Trip::Stroll {
+            let takes = kind.duration(to - x);
+            self.roam_n += 1;
+            self.roam_left = takes;
+            self.roam_in = takes + self.roam_every() * (0.6 + 0.8 * hash01(self.roam_n as f32 * 3.31 + 0.1));
+        }
+        let c = &mut self.amoebas[i];
         if kind.is_over() {
             c.claim = hull(c.claim, (x - rest, x + rest));
             c.landing = Some(target);
@@ -651,12 +729,49 @@ impl Scene {
     }
 
     fn up_for_things(s: &Session) -> bool {
-        !s.is_compacting() && matches!(s.status, Status::Idle | Status::Working | Status::NeedsYou | Status::Done)
+        !s.hidden && !s.is_compacting() && matches!(s.status, Status::Idle | Status::Working | Status::NeedsYou | Status::Done)
+    }
+
+    /// Something big is starting, and takes this long. The next is due a set
+    /// time after this one's start. If this one was late, waiting for someone
+    /// to be free, the next comes sooner, so the pace is right on average.
+    fn big_started(&mut self, takes: f32) {
+        let late = (self.big_ago - self.big_every).clamp(0.0, self.cfg.big * 0.5);
+        self.big_n += 1;
+        let n = self.big_n as f32;
+        self.big_ago = 0.0;
+        self.big_every = (self.cfg.big * (0.7 + 0.6 * hash01(n * 2.17 + 0.3)) - late).max(0.0);
+        self.big_left = takes;
+        self.big_together = hash01(n * 4.91 + 0.7) < 0.35;
+    }
+
+    fn big_due(&self) -> bool {
+        self.big_ago >= self.big_every && self.big_left <= -BREATHER_S.min(self.cfg.big * 0.5) && self.roam_left <= 0.0
+    }
+
+    /// Almost time for something big. Nobody should set off on anything long,
+    /// or there may be no one free to do it.
+    fn big_soon(&self) -> bool {
+        self.cfg.big > 0.0 && self.big_every - self.big_ago < 10.0
+    }
+
+    /// A few blobs have the space to just stroll, so they do this less.
+    fn roam_every(&self) -> f32 {
+        ROAM_S * (4.0 / self.amoebas.len().max(1) as f32).max(1.0)
+    }
+
+    /// Nothing is going on that slipping past things would compete with.
+    fn may_roam(&self) -> bool {
+        let big = self.big_left > 0.0 || self.group.as_ref().is_some_and(|g| !g.kind.quiet());
+        self.roam_left <= 0.0 && (!big || self.cfg.big <= 0.0)
     }
 
     /// Now and then some blobs meet up and do something together.
     fn plan_group(&mut self, world: &World, dt: f32) {
-        let unit = self.cfg.r_bar;
+        self.big_ago += dt;
+        self.big_left -= dt;
+        self.roam_in -= dt;
+        self.roam_left -= dt;
         if let Some(left) = self.group.as_mut().and_then(|g| g.ending.as_mut()) {
             *left -= dt;
             if *left <= 0.0 {
@@ -678,7 +793,7 @@ impl Scene {
             match &mut g.gathering {
                 Some(wait) => {
                     *wait += dt;
-                    over |= *wait > GATHER_S;
+                    over |= *wait > if g.kind.quiet() { STROLL_UP_S } else { GATHER_S };
                     let here = |(id, home): (&String, &f32)| {
                         self.amoebas.iter().any(|c| c.id == *id && c.trip.is_none() && c.act.is_none() && c.blend_t >= BLEND_S && (c.x - home).abs() < 0.5)
                     };
@@ -693,9 +808,14 @@ impl Scene {
             }
             if over {
                 self.group_n += 1;
-                self.group_in = if lost { 2.0 } else { self.cfg.social * (0.6 + 0.8 * hash01(self.group_n as f32 * 1.37)) };
+                if g.kind.quiet() {
+                    self.group_in = if lost { 5.0 } else { self.cfg.social * (0.6 + 0.8 * hash01(self.group_n as f32 * 1.37)) };
+                } else {
+                    // However long it really took.
+                    self.big_left = 0.0;
+                }
                 for c in self.amoebas.iter_mut().filter(|c| g.members.contains(&c.id)) {
-                    c.idle_left = 1.0;
+                    c.idle_left = 4.0;
                 }
                 if g.gathering.is_none() && g.t < g.kind.duration() {
                     g.ending = Some(BLEND_S + 0.1);
@@ -708,10 +828,14 @@ impl Scene {
         }
 
         self.group_in -= dt;
-        if self.group_in > 0.0 {
+        if self.cfg.social >= NEVER {
+            self.big_together = false;
             return;
         }
-        self.group_in = 2.0;
+        let big = self.big_together && self.big_due();
+        if !big && self.group_in > 0.0 {
+            return;
+        }
         // Nobody has to drop what they are doing, unless it is nearly over.
         let mut free: Vec<(f32, String)> = self
             .amoebas
@@ -722,48 +846,125 @@ impl Scene {
             })
             .map(|c| (c.x, c.id.clone()))
             .collect();
-        if free.len() < 2 {
-            return;
-        }
+        // Left to right, so nobody has to get past anybody.
+        free.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.group_n += 1;
+        if big {
+            if self.meet_for_something_big(free) {
+                self.big_started(GATHER_S + 15.0);
+            } else {
+                // Then one of them can do something big alone.
+                self.big_together = false;
+            }
+        } else {
+            self.group_in = 3.0;
+            self.meet_quietly(&free);
+        }
+    }
+
+    /// Something to do for up to this many, not done lately.
+    fn pick_group(&self, quiet: bool, most: usize, r: f32) -> Option<Group> {
+        let able: Vec<Group> = GROUPS.iter().copied().filter(|k| k.quiet() == quiet && k.min().max(2) <= most).collect();
+        let latest: Vec<Group> = self.recent_groups.iter().copied().filter(|k| k.quiet() == quiet).collect();
+        let kinds = acts::fresh(&able, &[&latest], if quiet { 4 } else { 6 });
+        kinds.get((r * kinds.len() as f32) as usize).copied()
+    }
+
+    fn start_meeting(&mut self, kind: Group, members: Vec<String>, homes: Vec<f32>, span: Span, seed: f32) {
+        self.group = Some(GroupRun { kind, members, homes, span, gathering: Some(0.0), ending: None, t: 0.0, seed });
+        self.recent_groups.push(kind);
+        if self.recent_groups.len() > GROUPS.len() {
+            self.recent_groups.remove(0);
+        }
+    }
+
+    /// Where `n` of them would stand around the middle, and the room they need.
+    fn meeting_room(&self, kind: Group, n: usize, seed: f32) -> (Vec<f32>, Span) {
+        let unit = self.cfg.r_bar;
+        let offs: Vec<f32> = (0..n).map(|k| (k as f32 - (n as f32 - 1.0) / 2.0) * TOGETHER * unit).collect();
+        let rest = REST * unit;
+        let reach = space::group_span(kind, &self.ctx_at(0.0, 1.0, seed), &offs);
+        let reach = hull(reach, (offs[0] - rest, offs[n - 1] + rest));
+        (offs, reach)
+    }
+
+    /// Anyone can meet anyone, however far apart they are.
+    fn meet_for_something_big(&mut self, mut free: Vec<(f32, String)>) -> bool {
         let r1 = hash01(self.group_n as f32 * 3.7 + 0.5);
-        let kinds: Vec<Group> = GROUPS.iter().copied().filter(|k| Some(*k) != self.last_group && k.min() <= free.len()).collect();
-        let kind = kinds[(r1 * kinds.len() as f32) as usize % kinds.len()];
-        // Anyone can meet anyone, however far apart they are.
+        let Some(kind) = self.pick_group(false, free.len(), r1) else { return false };
         let most = if kind.pair() { 2 } else { 5 };
         while free.len() > most {
             let k = hash01(r1 * 9.1 + free.len() as f32) * free.len() as f32;
             free.remove(k as usize % free.len());
         }
-        // Left to right, so nobody has to get past anybody.
-        free.sort_by(|a, b| a.0.total_cmp(&b.0));
         let seed = hash01(r1 * 5.3);
         while free.len() >= kind.min().max(2) {
             let n = free.len();
-            let offs: Vec<f32> = (0..n).map(|k| (k as f32 - (n as f32 - 1.0) / 2.0) * TOGETHER * unit).collect();
-            let reach = space::group_span(kind, &self.ctx_at(0.0, 1.0, seed), &offs);
-            let rest = REST * unit;
-            let reach = hull(reach, (offs[0] - rest, offs[n - 1] + rest));
+            let (offs, reach) = self.meeting_room(kind, n, seed);
             let ids: Vec<&str> = free.iter().map(|f| f.1.as_str()).collect();
             let spots = space::spots(&self.zones(), &self.taken(&ids), -reach.0, reach.1);
             let middle = free.iter().map(|f| f.0).sum::<f32>() / n as f32;
             if let Some(at) = space::nearest(&spots, middle) {
-                self.group = Some(GroupRun {
-                    kind,
-                    members: free.into_iter().map(|f| f.1).collect(),
-                    homes: offs.iter().map(|o| at + o).collect(),
-                    span: (at + reach.0, at + reach.1),
-                    gathering: Some(0.0),
-                    ending: None,
-                    t: 0.0,
-                    seed,
-                });
-                self.last_group = Some(kind);
-                return;
+                let homes = offs.iter().map(|o| at + o).collect();
+                self.start_meeting(kind, free.into_iter().map(|f| f.1).collect(), homes, (at + reach.0, at + reach.1), seed);
+                return true;
             }
             // Not enough room for this many.
             free.pop();
         }
+        false
+    }
+
+    /// Only neighbours with nothing between them, who can all just stroll over.
+    fn meet_quietly(&mut self, free: &[(f32, String)]) -> bool {
+        let zones = self.zones();
+        let zone = |x: f32| zones.iter().position(|z| x >= z.0 - 0.5 && x <= z.1 + 0.5);
+        // Runs of them, in the same stretch of bar, with nobody else in between.
+        let mut runs: Vec<Vec<(f32, String)>> = vec![];
+        for f in free {
+            let together = runs.last().and_then(|run| run.last()).is_some_and(|last: &(f32, String)| {
+                let between = (last.0, f.0);
+                zone(last.0).is_some() && zone(last.0) == zone(f.0) && !self.taken(&[&last.1, &f.1]).iter().any(|t| overlaps(*t, between))
+            });
+            if together {
+                runs.last_mut().unwrap().push(f.clone());
+            } else {
+                runs.push(vec![f.clone()]);
+            }
+        }
+        let longest = runs.iter().map(|r| r.len()).max().unwrap_or(0);
+        let r1 = hash01(self.group_n as f32 * 2.9 + 0.2);
+        let Some(kind) = self.pick_group(true, longest, r1) else { return false };
+        let seed = hash01(r1 * 5.3);
+        let most = if kind.pair() { 2 } else { 5 };
+        let mut choices = vec![];
+        for n in (kind.min().max(2)..=most.min(longest)).rev() {
+            let (offs, reach) = self.meeting_room(kind, n, seed);
+            for who in runs.iter().flat_map(|run| run.windows(n)) {
+                let ids: Vec<&str> = who.iter().map(|f| f.1.as_str()).collect();
+                let here: Vec<Span> = zone(who[0].0).map(|z| zones[z]).into_iter().collect();
+                let taken = self.taken(&ids);
+                let spots = space::spots(&here, &taken, -reach.0, reach.1);
+                let middle = who.iter().map(|f| f.0).sum::<f32>() / n as f32;
+                let Some(at) = space::nearest(&spots, middle) else { continue };
+                // On the way there, too.
+                let span = (at + reach.0, at + reach.1);
+                let way = hull(span, (who[0].0, who[n - 1].0));
+                let far = who.iter().zip(&offs).any(|(f, o)| (f.0 - at - o).abs() > self.cfg.r_bar * 26.0);
+                if !far && !taken.iter().any(|t| overlaps(*t, way)) {
+                    choices.push((ids.iter().map(|s| s.to_string()).collect::<Vec<_>>(), offs.iter().map(|o| at + o).collect::<Vec<_>>(), span));
+                }
+            }
+            if !choices.is_empty() {
+                break;
+            }
+        }
+        if choices.is_empty() {
+            return false;
+        }
+        let (members, homes, span) = choices.swap_remove((hash01(r1 * 7.7) * choices.len() as f32) as usize % choices.len());
+        self.start_meeting(kind, members, homes, span, seed);
+        true
     }
 
     /// Decide what one blob does next, and claim the room for it.
@@ -787,7 +988,11 @@ impl Scene {
         let room = self.room(i);
         {
             let c = &mut self.amoebas[i];
-            let mut need = (c.x - rest, c.x + rest);
+            // On foot, it needs only what is still ahead, so that others can
+            // use what it has left behind.
+            let on_foot = c.trip.as_ref().is_some_and(|tr| matches!(tr.kind, Trip::Stroll | Trip::Walk));
+            let here = if on_foot && c.blend_t >= BLEND_S { c.x + c.dx } else { c.x };
+            let mut need = (here - rest, here + rest);
             if let Some(a) = &c.act {
                 need = hull(need, a.span);
             }
@@ -810,10 +1015,10 @@ impl Scene {
             c.claim = need;
         }
 
-        let (mood, outing) = match s.status {
-            Status::Working => (Mood::Working, 0.55),
-            Status::NeedsYou => (Mood::Impatient, 0.4),
-            _ => (Mood::Relaxed, 0.4),
+        let mood = match s.status {
+            Status::Working => Mood::Working,
+            Status::NeedsYou => Mood::Impatient,
+            _ => Mood::Relaxed,
         };
         if !Self::idle(&self.amoebas[i], s) {
             let c = &mut self.amoebas[i];
@@ -825,6 +1030,9 @@ impl Scene {
             return;
         }
 
+        // A rest after each thing, however small.
+        let rest_for = |r: f32| if mood == Mood::Relaxed { 3.0 + 5.0 * r } else { 1.5 + 3.5 * r };
+
         // Finish what it is doing first.
         let r = hash01(self.amoebas[i].seed * 5.1 + self.amoebas[i].picks as f32 * 2.3);
         {
@@ -835,12 +1043,7 @@ impl Scene {
                     return;
                 }
                 c.act = None;
-                c.idle_left = match mood {
-                    Mood::Working => 0.8 + 2.0 * r,
-                    Mood::Impatient => 0.6 + 1.4 * r,
-                    Mood::Relaxed => 3.0 + 6.0 * r,
-                };
-                c.pause = 0.3 + 0.6 * r;
+                c.idle_left = rest_for(r);
                 return;
             }
             if c.blend_t < BLEND_S {
@@ -858,7 +1061,8 @@ impl Scene {
             self.amoebas[i].then = None;
             if (self.amoebas[i].x - home).abs() >= 0.5 {
                 // If someone is still standing there, try again next frame.
-                self.go(i, home, false);
+                let quiet = self.group.as_ref().is_some_and(|g| g.kind.quiet());
+                self.go(i, home, if quiet { Manner::Stroll } else { Manner::Plain });
             }
             return;
         }
@@ -887,15 +1091,20 @@ impl Scene {
                 if x > self.w as f32 {
                     self.amoebas[i].x = to;
                 } else {
-                    self.go(i, to, false);
+                    self.go(i, to, Manner::Plain);
                 }
                 return;
             }
         }
 
-        // At the edge, ready to cross.
-        if let Some(dir) = self.amoebas[i].crossing {
-            let off = !with_kids && self.cross(i, dir);
+        // At the edge, ready to cross. If it is just roaming, not while there
+        // is something to watch.
+        if let Some((dir, manner)) = self.amoebas[i].crossing {
+            if manner == Manner::Roam && !self.may_roam() {
+                return;
+            }
+            let off = !with_kids && self.cross(i, dir, manner);
+            // It may have to walk to the edge again. Once is enough.
             self.amoebas[i].crossing = None;
             if off {
                 return;
@@ -908,104 +1117,206 @@ impl Scene {
             for _ in 0..6 {
                 let u = self.roll(i);
                 let inland = |to: &f32| edges.iter().all(|e| (to - e).abs() > unit * 8.0);
-                if space::anywhere(&spots, u).filter(inland).is_some_and(|to| self.go(i, to, false)) {
+                if space::anywhere(&spots, u).filter(inland).is_some_and(|to| self.go(i, to, Manner::Plain)) {
                     return;
                 }
             }
         }
 
         self.amoebas[i].idle_left -= dt;
-        self.amoebas[i].pause -= dt;
-        if self.amoebas[i].idle_left <= 0.0 {
-            // Sometimes just go and see another part of the bar.
-            if !with_kids && self.roll(i) < outing {
-                let dir = if self.roll(i) < 0.5 { -1.0 } else { 1.0 };
-                if self.roll(i) < 0.5 && (self.cross(i, dir) || self.cross(i, -dir)) {
-                    self.amoebas[i].idle_left = 0.4 + 1.6 * r;
-                    return;
-                }
-                let spots = space::spots(&zones, &taken, rest, rest);
-                for _ in 0..4 {
-                    let u = self.roll(i);
-                    let to = space::anywhere(&spots, u).filter(|to| (to - x).abs() > unit * 12.0);
-                    if to.is_some_and(|to| self.amble(i, to)) {
-                        self.amoebas[i].idle_left = 0.4 + 1.6 * r;
-                        return;
+        if self.amoebas[i].idle_left > 0.0 {
+            return;
+        }
+        self.amoebas[i].idle_left = rest_for(r);
+        // With no pacing, nobody waits for anybody.
+        let may_roam = !with_kids && self.roam_in <= 0.0 && !self.big_soon() && self.may_roam();
+        if self.cfg.big <= 0.0 && may_roam && self.roam(i, &zones, &taken) {
+            return;
+        }
+        let my_turn = self.cfg.big <= 0.0 || (!self.big_together && self.big_due());
+        if my_turn && self.something_big(i, mood, &reach, &taken) {
+            return;
+        }
+        // Now and then, off to somewhere it cannot just stroll to.
+        if may_roam && self.roam(i, &zones, &taken) {
+            return;
+        }
+        // Most of the time: a slow stroll, or something quiet right here.
+        if self.roll(i) < 0.5 && self.stroll(i, near) {
+            return;
+        }
+        if !self.something_quiet(i, mood, near) {
+            self.stroll(i, near);
+        }
+    }
+
+    /// Wander off, slowly: a little way, or anywhere it can just stroll to.
+    fn stroll(&mut self, i: usize, near: Span) -> bool {
+        let (unit, x) = (self.cfg.r_bar, self.amoebas[i].x);
+        let rest = REST * unit;
+        let far = if self.roll(i) < 0.4 || self.big_soon() { unit * 9.0 } else { f32::INFINITY };
+        let (lo, hi) = ((near.0 + rest).max(x - far), (near.1 - rest).min(x + far));
+        for _ in 0..3 {
+            let to = lo + (hi - lo) * self.roll(i);
+            if hi > lo && (to - x).abs() > unit * 1.5 && self.go(i, to, Manner::Stroll) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Off to the other side of the clock, or past a neighbour.
+    fn roam(&mut self, i: usize, zones: &[Span], taken: &[Span]) -> bool {
+        let (unit, x) = (self.cfg.r_bar, self.amoebas[i].x);
+        let rest = REST * unit;
+        let dir = if self.roll(i) < 0.5 { -1.0 } else { 1.0 };
+        let over = self.roll(i) < 0.5;
+        for way in [over, !over] {
+            if way {
+                if self.cross(i, dir, Manner::Roam) || self.cross(i, -dir, Manner::Roam) {
+                    // Nobody else sets out while it is on its way to the edge.
+                    if self.amoebas[i].crossing.is_some() {
+                        self.roam_in = self.roam_in.max(self.roam_every());
                     }
+                    return true;
+                }
+                continue;
+            }
+            let here: Vec<Span> = zones.iter().copied().filter(|z| x >= z.0 - 0.5 && x <= z.1 + 0.5).collect();
+            let spots = space::spots(&here, taken, rest, rest);
+            for _ in 0..4 {
+                let u = self.roll(i);
+                let Some(to) = space::anywhere(&spots, u) else { break };
+                let between = (x.min(to), x.max(to));
+                if taken.iter().any(|t| overlaps(*t, between)) && self.go(i, to, Manner::Roam) {
+                    return true;
                 }
             }
-            // Otherwise something to do, going where there is room for it first.
-            let doing: Vec<Act> = self.amoebas.iter().flat_map(|c| c.act.iter().chain(&c.then).map(|a| a.act)).collect();
-            for _ in 0..6 {
-                let u = self.roll(i);
-                let act = acts::pick(mood, &self.amoebas[i].recent, &self.recent, &doing, u);
-                let seed = self.roll(i);
-                let first = if self.roll(i) < 0.5 { -1.0 } else { 1.0 };
-                let mut best: Option<(f32, ActRun)> = None;
-                for face in [first, -first] {
-                    let span = space::act_span(act, &self.ctx_at(0.0, face, seed));
-                    let span = hull(span, (-rest, rest));
-                    let mut fits = space::spots(&reach, &taken, -span.0, span.1);
-                    if act.at_item() {
-                        // Exactly beside something, facing it.
-                        let beside = self.item_edges().into_iter().filter(|e| e.1 == face);
-                        let at: Vec<f32> = beside.map(|e| e.0 - if face > 0.0 { span.1 } else { span.0 }).collect();
-                        fits = at.iter().filter(|x| fits.iter().any(|f| **x >= f.0 - 0.5 && **x <= f.1 + 0.5)).map(|x| (*x, *x)).collect();
-                    }
-                    let Some(to) = space::nearest(&fits, x) else { continue };
-                    if best.as_ref().is_none_or(|(b, _)| (to - x).abs() < (b - x).abs()) {
-                        best = Some((to, ActRun { id: self.amoebas[i].picks, span: (to + span.0, to + span.1), act, t: 0.0, seed, face }));
-                    }
-                }
-                let Some((to, run)) = best else { continue };
-                let here = (to - x).abs() < 0.5;
-                if here {
-                    let c = &mut self.amoebas[i];
-                    c.claim = hull(c.claim, run.span);
-                    c.act = Some(run);
-                } else if self.amble(i, to) {
-                    if self.amoebas[i].trip.as_ref().is_none_or(|tr| tr.to != to) {
-                        // Only part of the way. Think again on the other side.
-                        self.amoebas[i].idle_left = 0.3;
-                        return;
-                    }
-                    // Book all the room it will need when it gets there.
-                    let c = &mut self.amoebas[i];
-                    match &mut c.landing {
-                        Some(l) => *l = hull(*l, run.span),
-                        None => c.claim = hull(c.claim, run.span),
-                    }
-                    c.then = Some(run);
-                } else {
+        }
+        false
+    }
+
+    /// Something quiet, if there is room for it right where it is.
+    fn something_quiet(&mut self, i: usize, mood: Mood, near: Span) -> bool {
+        let (x, rest) = (self.amoebas[i].x, REST * self.cfg.r_bar);
+        let doing: Vec<Act> = self.amoebas.iter().flat_map(|c| c.act.iter().map(|a| a.act)).collect();
+        for _ in 0..4 {
+            let u = self.roll(i);
+            let act = acts::pick(mood, true, false, &self.amoebas[i].recent_quiet, &[], &doing, u);
+            let seed = self.roll(i);
+            let first = if self.roll(i) < 0.5 { -1.0 } else { 1.0 };
+            for face in [first, -first] {
+                let span = hull(space::act_span(act, &self.ctx_at(0.0, face, seed)), (-rest, rest));
+                let span = (x + span.0, x + span.1);
+                if span.0 < near.0 - 0.5 || span.1 > near.1 + 0.5 {
                     continue;
                 }
-                self.amoebas[i].recent.push(act);
-                if self.amoebas[i].recent.len() > 10 {
-                    self.amoebas[i].recent.remove(0);
+                let c = &mut self.amoebas[i];
+                c.claim = hull(c.claim, span);
+                c.act = Some(ActRun { id: c.picks, span, act, t: 0.0, seed, face });
+                c.recent_quiet.push(act);
+                if c.recent_quiet.len() > acts::QUIET {
+                    c.recent_quiet.remove(0);
                 }
-                self.recent.push(act);
-                if self.recent.len() > 12 {
-                    self.recent.remove(0);
-                }
-                return;
+                return true;
             }
-            self.amoebas[i].idle_left = 1.0;
-        } else if self.amoebas[i].pause <= 0.0 {
-            // A little stroll, or a look around.
-            let stroll = match mood {
-                Mood::Working => 0.8,
-                Mood::Impatient => 0.6,
-                Mood::Relaxed => 0.5,
-            };
-            if self.roll(i) < stroll {
-                let (lo, hi) = (near.0.max(x - unit * 14.0 - rest) + rest, near.1.min(x + unit * 14.0 + rest) - rest);
-                let to = lo + (hi - lo) * self.roll(i);
-                if hi > lo && (to - x).abs() > unit {
-                    self.go(i, to, true);
-                }
-            }
-            self.amoebas[i].pause = 0.5 + 1.3 * r;
         }
+        false
+    }
+
+    /// It is this one's turn to do something big: go and see another part of
+    /// the bar, or one of the big activities, going where there is room first.
+    fn something_big(&mut self, i: usize, mood: Mood, reach: &[Span], taken: &[Span]) -> bool {
+        let unit = self.cfg.r_bar;
+        let rest = REST * unit;
+        let x = self.amoebas[i].x;
+        let with_kids = self.amoebas[i].den.is_some();
+        let outing = self.roll(i);
+        if !with_kids && outing < 0.2 {
+            let dir = if self.roll(i) < 0.5 { -1.0 } else { 1.0 };
+            if self.cross(i, dir, Manner::Fancy) || self.cross(i, -dir, Manner::Fancy) {
+                // It may have to walk to the edge first.
+                let walk = if self.amoebas[i].crossing.is_some() { self.trip_time(i) } else { 0.0 };
+                self.big_started(walk + 10.0);
+                return true;
+            }
+        } else if !with_kids && outing < 0.4 {
+            let spots = space::spots(reach, taken, rest, rest);
+            for _ in 0..4 {
+                let u = self.roll(i);
+                let to = space::anywhere(&spots, u).filter(|to| (to - x).abs() > unit * 12.0);
+                let same = |to: &f32| self.zones().iter().any(|z| x >= z.0 - 0.5 && x <= z.1 + 0.5 && *to >= z.0 && *to <= z.1);
+                if to.filter(same).is_some_and(|to| self.go(i, to, Manner::Fancy)) {
+                    let takes = self.trip_time(i);
+                    self.big_started(takes);
+                    return true;
+                }
+            }
+        }
+        let doing: Vec<Act> = self.amoebas.iter().flat_map(|c| c.act.iter().chain(&c.then).map(|a| a.act)).collect();
+        for _ in 0..6 {
+            let u = self.roll(i);
+            let act = acts::pick(mood, false, !self.item_edges().is_empty(), &self.amoebas[i].recent, &self.recent, &doing, u);
+            let seed = self.roll(i);
+            let first = if self.roll(i) < 0.5 { -1.0 } else { 1.0 };
+            let mut best: Option<(f32, ActRun)> = None;
+            for face in [first, -first] {
+                let span = space::act_span(act, &self.ctx_at(0.0, face, seed));
+                let span = hull(span, (-rest, rest));
+                let mut fits = space::spots(reach, taken, -span.0, span.1);
+                if act.at_item() {
+                    // Exactly beside something, facing it.
+                    let beside = self.item_edges().into_iter().filter(|e| e.1 == face);
+                    let at: Vec<f32> = beside.map(|e| e.0 - if face > 0.0 { span.1 } else { span.0 }).collect();
+                    fits = at.iter().filter(|x| fits.iter().any(|f| **x >= f.0 - 0.5 && **x <= f.1 + 0.5)).map(|x| (*x, *x)).collect();
+                }
+                let Some(to) = space::nearest(&fits, x) else { continue };
+                if best.as_ref().is_none_or(|(b, _)| (to - x).abs() < (b - x).abs()) {
+                    best = Some((to, ActRun { id: self.amoebas[i].picks, span: (to + span.0, to + span.1), act, t: 0.0, seed, face }));
+                }
+            }
+            let Some((to, run)) = best else { continue };
+            if (to - x).abs() < 0.5 {
+                let c = &mut self.amoebas[i];
+                c.claim = hull(c.claim, run.span);
+                c.act = Some(run);
+                self.big_started(act.duration());
+            } else if self.amble(i, to) {
+                let walk = self.trip_time(i);
+                if self.amoebas[i].trip.as_ref().is_none_or(|tr| tr.to != to) {
+                    // Only part of the way: getting past the clock is enough
+                    // for now.
+                    self.big_started(walk + 10.0);
+                    return true;
+                }
+                // Book all the room it will need when it gets there.
+                let c = &mut self.amoebas[i];
+                match &mut c.landing {
+                    Some(l) => *l = hull(*l, run.span),
+                    None => c.claim = hull(c.claim, run.span),
+                }
+                c.then = Some(run);
+                self.big_started(walk + act.duration());
+            } else {
+                continue;
+            }
+            self.amoebas[i].recent.push(act);
+            if self.amoebas[i].recent.len() > acts::MINE {
+                self.amoebas[i].recent.remove(0);
+            }
+            self.recent.push(act);
+            if self.recent.len() > acts::EVERYONES {
+                self.recent.remove(0);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// How long the trip it is on takes.
+    fn trip_time(&self, i: usize) -> f32 {
+        let c = &self.amoebas[i];
+        c.trip.as_ref().map_or(0.0, |tr| tr.kind.duration(tr.to - c.x))
     }
 
     /// Start a specific activity now (for previews and tests).
@@ -1131,7 +1442,7 @@ impl Scene {
                 props: vec![],
                 extras: vec![],
                 idle_left: 1.0,
-                pause: 0.5,
+                recent_quiet: vec![],
                 sleep_t: 0.0,
                 compact_t: 0.0,
                 show: None,
@@ -1144,7 +1455,8 @@ impl Scene {
             });
         }
         let before = self.amoebas.len();
-        self.amoebas.retain(|c| world.get(&c.id).is_some_and(|s| !s.hidden));
+        // One sent off the bar fades out first, as when a session ends.
+        self.amoebas.retain(|c| world.get(&c.id).is_some_and(|s| !s.hidden || c.fade > 0.0));
         // One less to draw is a change too, even if nobody is left.
         let removed = self.amoebas.len() != before;
 
@@ -1215,6 +1527,11 @@ impl Scene {
                 if c.fade <= 0.0 {
                     gone.push(c.id.clone());
                 }
+            } else if s.hidden {
+                c.fade -= dt / FADE_S;
+            } else if c.fade < 1.0 {
+                // Called back while still fading.
+                c.fade = (c.fade + dt / FADE_S).min(1.0);
             }
 
             // Full size for a show, shrinking again before it gets back.
@@ -1753,7 +2070,7 @@ impl Scene {
                 Status::Asleep => wait = wait.min(0.12),
                 Status::Error => {}
                 // Wake for the next blink, glance, wander or activity, and no sooner.
-                _ => wait = wait.min(e.blink_in).min(e.dart_in).min(c.pause.max(0.0)).min(c.idle_left.max(0.0)),
+                _ => wait = wait.min(e.blink_in).min(e.dart_in).min(c.idle_left.max(0.0)),
             }
         }
         if self.group.is_none() {
@@ -1789,8 +2106,22 @@ impl Scene {
         // Bar blobs first, so anything out on the screen draws on top.
         let mut order: Vec<&Amoeba> = self.amoebas.iter().collect();
         order.sort_by(|a, b| a.r.total_cmp(&b.r));
-        for c in order {
-            let Some(r) = &c.render else { continue };
+        // Blobs doing something together share things, like a blanket, so they
+        // are drawn in layers: what is behind any of them, all of them, and
+        // what is in front. The order of the sessions must not matter.
+        let place = |c: &Amoeba| self.group.as_ref().filter(|g| g.gathering.is_none())?.members.iter().position(|id| *id == c.id);
+        let (mut crowd, alone): (Vec<&Amoeba>, Vec<&Amoeba>) = order.into_iter().partition(|c| place(c).is_some());
+        crowd.sort_by_key(|c| place(c));
+        self.draw_layers(p, &crowd, g, &mut touched);
+        for c in alone {
+            self.draw_layers(p, &[c], g, &mut touched);
+        }
+        touched
+    }
+
+    fn draw_layers(&self, p: &mut impl Paint, these: &[&Amoeba], g: i32, touched: &mut Vec<Rect>) {
+        let these: Vec<&Render> = these.iter().filter_map(|c| c.render.as_ref()).collect();
+        for r in &these {
             if let Some(sx) = r.empty_slot {
                 // Three dots in its color where it lives.
                 let y = (self.bar_ground() as i32 - 5).max(0);
@@ -1801,8 +2132,10 @@ impl Scene {
                 touched.push(Rect { x: sx - 12, y: y - 3, w: 24, h: 7 });
             }
             for prop in r.props.iter().filter(|pr| !pr.front()) {
-                draw_prop(p, prop, r.cell, &mut touched);
+                draw_prop(p, prop, r.cell, touched);
             }
+        }
+        for r in &these {
             // Lowest first, so a kid on top of a pyramid is drawn over the ones under it.
             let mut loose: Vec<&Ball> = r.loose.iter().collect();
             loose.sort_by(|a, b| b.y.total_cmp(&a.y));
@@ -1814,9 +2147,13 @@ impl Scene {
             // The parent goes over them, so one walking past never hides its face.
             blob::draw(p, &r.balls, &r.style);
             touched.push(Rect::from_bounds(blob::bounds(&r.balls, &r.style)));
+        }
+        for r in &these {
             for prop in r.props.iter().filter(|pr| pr.front()) {
-                draw_prop(p, prop, r.cell, &mut touched);
+                draw_prop(p, prop, r.cell, touched);
             }
+        }
+        for r in &these {
             if let Some((lines, l)) = &r.label {
                 p.rect(l.x, l.y, l.w, l.h, 0xEB1C1A22);
                 // Color chip so the label matches its blob at a glance.
@@ -1828,7 +2165,6 @@ impl Scene {
                 touched.push(*l);
             }
         }
-        touched
     }
 }
 
@@ -2125,7 +2461,7 @@ mod tests {
     const ITEMS: [Span; 3] = [(16.0, 305.0), (897.0, 1023.0), (1776.0, 1904.0)];
 
     fn scene() -> Scene {
-        let mut s = Scene::new(Config { bar_h: 32, cell_bar: 2, cell_out: 3, free: vec![(0.18, 0.445), (0.555, 0.91)], packed: false, r_bar: 9.0, r_out: 26.0, social: 1.0e9, shows: true });
+        let mut s = Scene::new(Config { bar_h: 32, cell_bar: 2, cell_out: 3, free: vec![(0.18, 0.445), (0.555, 0.91)], packed: false, r_bar: 9.0, r_out: 26.0, social: NEVER, big: 0.0, shows: true });
         s.w = 1920;
         s.h = 1080;
         s
@@ -2367,7 +2703,9 @@ mod tests {
         assert_eq!(c.kids.len(), 2);
         assert!(c.kids.iter().all(|k| k.phase == KidPhase::Wander));
         let r = c.render.as_ref().unwrap();
-        assert_eq!((r.balls.len(), r.loose.len()), (1, 2), "a body, and two subagents on their own");
+        // It may have grown an arm or two for whatever it is doing.
+        let arms = c.extras.iter().filter(|e| c.r * e.r * c.fade >= 0.5).count();
+        assert_eq!((r.balls.len() - arms, r.loose.len()), (1, 2), "a body, and two subagents on their own");
 
         // The subagent finishing does not make it vanish: it walks back first.
         w.apply(&ev("SubagentStop", json!({"agent_id": "k1"})), t);
@@ -2420,6 +2758,33 @@ mod tests {
         assert!(gone);
     }
 
+    /// Sent off the bar: it fades out but its session is kept, and it fades
+    /// back in when called back.
+    #[test]
+    fn sent_away_fades_and_returns() {
+        let (mut sc, mut w) = (scene(), World::default());
+        let t = Instant::now();
+        w.apply(&ev("SessionStart", json!({"source": "startup"})), t);
+        run(&mut sc, &mut w, 0.5);
+        assert!(w.dismiss("a"));
+        let mut faded = false;
+        for _ in 0..60 {
+            let (_, gone) = sc.step(&mut w, t, 0.033);
+            assert!(gone.is_empty(), "the session is kept");
+            if sc.amoebas.is_empty() {
+                faded = true;
+                break;
+            }
+            assert!(sc.amoebas[0].fade < 1.0);
+        }
+        assert!(faded && w.get("a").is_some());
+        let (changed, _) = sc.step(&mut w, t, 0.033);
+        assert!(!changed, "nothing left to draw");
+        w.apply(&ev("UserPromptSubmit", json!({})), t);
+        run(&mut sc, &mut w, 0.2);
+        assert!(sc.amoebas.len() == 1 && sc.amoebas[0].fade == 1.0);
+    }
+
     #[test]
     fn sleep_is_slow_and_errors_are_still() {
         let (mut sc, mut w) = (scene(), World::default());
@@ -2459,12 +2824,12 @@ mod tests {
         let mut groups = 0;
         let mut trips = std::collections::HashSet::new();
         let mut at_items = std::collections::HashSet::new();
-        for frame in 0..(900.0 / 0.033) as usize {
+        for frame in 0..(1800.0 / 0.033) as usize {
             let now = t0 + std::time::Duration::from_millis(frame as u64 * 33);
             let id = ids[(frame / 211) % ids.len()];
-            // Hectic for ten minutes. Then all the subagents finish, so that
+            // Hectic for twenty minutes, with nobody taking turns. Then all the subagents finish, so that
             // everyone is free to meet up.
-            if frame == 18_000 {
+            if frame == 36_000 {
                 for id in ids {
                     for k in ["k0", "k1"] {
                         send(&mut w, id, "SubagentStop", json!({"agent_id": k}), now);
@@ -2472,7 +2837,7 @@ mod tests {
                     send(&mut w, id, "UserPromptSubmit", json!({}), now);
                 }
             }
-            if frame % 211 == 0 && frame < 18_000 {
+            if frame % 211 == 0 && frame < 36_000 {
                 match (frame / 211) % 7 {
                     0 => send(&mut w, id, "PermissionRequest", json!({}), now),
                     1 => send(&mut w, id, "PostToolUse", json!({}), now),
@@ -2557,6 +2922,124 @@ mod tests {
         for (lo, hi) in seen {
             assert!(lo < 854.0 && hi > 1065.0, "both sides of the clock in five minutes, not just {lo}..{hi}");
         }
+    }
+
+    /// With the usual settings, most of what happens is quiet. Big things come
+    /// one at a time, with a good while in between, however many blobs there
+    /// are. `cargo test calm_most -- --nocapture` prints the numbers.
+    #[test]
+    fn calm_most_of_the_time() {
+        for cosmic in [false, true] {
+            calm_on(cosmic);
+        }
+    }
+
+    /// On the usual layout, or a real 40 px COSMIC panel, with bigger blobs
+    /// and less room.
+    fn calm_on(cosmic: bool) {
+        let layout = if cosmic { "COSMIC" } else { "usual" };
+        let mut starts_by_count = vec![];
+        for n in [1, 4, 8] {
+            let (mut sc, mut w) = (scene(), World::default());
+            if cosmic {
+                (sc.cfg.bar_h, sc.cfg.r_bar) = (40, 40.0 * 0.28);
+                sc.cfg.free = vec![(410.0, 890.0), (1030.0, 1500.0)];
+            }
+            let zones = sc.zones();
+            let whole = zones[zones.len() - 1].1 - zones[0].0;
+            (sc.cfg.big, sc.cfg.social) = (30.0, 45.0);
+            (sc.big_every, sc.group_in) = (15.0, 22.0);
+            let t = Instant::now();
+            for k in 0..n {
+                // Working, waiting for you, and just there.
+                for name in ["UserPromptSubmit", ["UserPromptSubmit", "PermissionRequest", "UserPromptSubmit"][k % 3]] {
+                    let mut e = ev(name, json!({}));
+                    e["session_id"] = json!(format!("s{k}"));
+                    e["cwd"] = json!(format!("/p/{k}"));
+                    w.apply(&e, t);
+                }
+            }
+            w.sessions.iter_mut().for_each(|s| s.acked = true);
+            let (mut starts, mut busy, mut strolls, mut quiet, mut meetings, mut frames) = (0, 0, 0, 0, 0, 0);
+            let (mut was_big, mut ended, mut shortest) = (false, -1000.0f32, f32::MAX);
+            let mut last: Vec<(bool, bool)> = vec![(false, false); n];
+            let mut met = false;
+            // How far each goes, how much of the bar it sees, how often it
+            // gets to the other side of the clock, and past someone.
+            let mut went = vec![0.0f32; n];
+            let mut seen = vec![(f32::MAX, f32::MIN); n];
+            let (mut sides, mut passes) = (0, 0);
+            let mut order: Vec<String> = vec![];
+            let mut at: Vec<f32> = vec![];
+            for f in 0..(3600.0 / 0.033) as usize {
+                sc.step(&mut w, t, 0.033);
+                let here: Vec<f32> = sc.amoebas.iter().map(|c| c.x).collect();
+                for (i, x) in here.iter().enumerate() {
+                    if let Some(was) = at.get(i) {
+                        went[i] += (x - was).abs();
+                        sides += ((*was < 960.0) != (*x < 960.0)) as usize;
+                    }
+                    seen[i] = (seen[i].0.min(*x), seen[i].1.max(*x));
+                }
+                at = here;
+                let mut now_order: Vec<&Amoeba> = sc.amoebas.iter().collect();
+                now_order.sort_by(|a, b| a.x.total_cmp(&b.x));
+                let now_order: Vec<String> = now_order.iter().map(|c| c.id.clone()).collect();
+                passes += (!order.is_empty() && order != now_order) as usize;
+                order = now_order;
+                let now = f as f32 * 0.033;
+                let group = sc.group.as_ref().filter(|g| !g.kind.quiet());
+                let mut big = group.is_some() as usize;
+                let mut slips = 0;
+                for (c, last) in sc.amoebas.iter().zip(&mut last) {
+                    let member = group.is_some_and(|g| g.members.contains(&c.id));
+                    let past = c.trip.as_ref().is_some_and(|tr| !matches!(tr.kind, Trip::Stroll | Trip::Walk));
+                    // Roaming or big? The same trip can be either.
+                    let slip = past && sc.roam_left > 0.0;
+                    slips += slip as usize;
+                    let fancy = past && !slip;
+                    let act = c.act.as_ref().is_some_and(|a| !a.act.quiet());
+                    big += (!member && (fancy || act)) as usize;
+                    let strolling = c.trip.as_ref().is_some_and(|tr| tr.kind == Trip::Stroll);
+                    let still = c.act.as_ref().is_some_and(|a| a.act.quiet());
+                    strolls += (strolling && !last.0) as usize;
+                    quiet += (still && !last.1) as usize;
+                    *last = (strolling, still);
+                }
+                let meeting = sc.group.as_ref().is_some_and(|g| g.kind.quiet() && g.gathering.is_none() && g.ending.is_none());
+                meetings += (meeting && !met) as usize;
+                met = meeting;
+                assert!(big + slips <= 1, "{big} big things and {slips} slipping past at once at {now} with {n}");
+                if big > 0 && !was_big {
+                    starts += 1;
+                    shortest = shortest.min(now - ended);
+                } else if big == 0 && was_big {
+                    ended = now;
+                }
+                was_big = big > 0;
+                busy += big;
+                frames += 1;
+            }
+            // An hour, so that luck evens out, but told per 20 minutes.
+            let [starts, strolls, quiet, meetings, sides, passes, slipped] = [starts, strolls, quiet, meetings, sides, passes, sc.roam_n as usize].map(|k| k / 3);
+            let share = busy as f32 / frames as f32;
+            let each = went.iter().sum::<f32>() / n as f32 / 60.0;
+            let range = seen.iter().map(|s| s.1 - s.0).sum::<f32>() / n as f32;
+            println!("{layout}, {n} blobs, 20 minutes: each goes {each:.0} px a minute and sees {range:.0} px of the bar, {sides} times past the clock, {passes} times past someone");
+            println!("{layout}, {n} blobs, 20 minutes: {starts} big things ({:.0}% of the time, at least {shortest:.0} s apart), {strolls} strolls, {quiet} quiet things, {meetings} quiet meetings, {slipped} slipped past something", share * 100.0);
+            // Every 30 seconds would be 40. A meeting takes a while to gather.
+            assert!((30..=44).contains(&starts), "{starts} big things with {n}");
+            assert!(share < 0.4 && shortest > BREATHER_S - 1.0, "{share} of the time, {shortest} s apart, with {n}");
+            // Plenty of both, even for one that has to do every big thing.
+            assert!(strolls + quiet > starts * 5 / 4 && strolls >= 25 && quiet >= 20, "{strolls} strolls, {quiet} quiet things with {n}");
+            // Free to go anywhere, even with others in the way.
+            assert!(range > whole * 0.7 && each > 180.0 && sides >= 10, "each of {n} goes {each} px a minute over {range} px, {sides} times past the clock");
+            assert!(n < 4 || passes >= 10, "only {passes} times past someone with {n}");
+            assert!(n < 4 || meetings >= 5, "only {meetings} quiet meetings with {n}");
+            starts_by_count.push(starts);
+        }
+        let (least, most) = (starts_by_count.iter().min().unwrap(), starts_by_count.iter().max().unwrap());
+        assert!(*most <= least + 10, "more blobs made it busier: {starts_by_count:?}");
     }
 
     /// Getting past the clock is a thing of its own, done lots of ways.
@@ -2667,6 +3150,32 @@ mod tests {
             let s = space::group_span(g, &sc.ctx_at(0.0, 1.0, 0.4), &homes);
             assert!(!space::spots(&zones, &[], -s.0, s.1).is_empty(), "{} needs {s:?}", g.name());
         }
+    }
+
+    /// Anything that does not fit would never be picked, without a word. This
+    /// is a real 40 px COSMIC panel, with bigger blobs and less room.
+    #[test]
+    fn everything_fits_on_a_cosmic_panel() {
+        let (r, zones) = (40.0 * 0.28, [(410.0, 890.0), (1030.0, 1500.0)]);
+        let ctx = |face: f32| Ctx { t: 0.0, dur: 1.0, r, cell: 2.0, home: 0.0, ground: 37.0, bar_h: 40.0, below: 1160.0, face, seed: 0.4, body: 0 };
+        let mut bad = vec![];
+        for &act in acts::ALL {
+            let fits = [-1.0, 1.0].iter().any(|f| {
+                let s = space::act_span(act, &ctx(*f));
+                !space::spots(&zones, &[], -s.0, s.1).is_empty()
+            });
+            if !fits {
+                bad.push(act.name());
+            }
+        }
+        for &g in GROUPS {
+            let homes: Vec<f32> = (0..if g.pair() { 2 } else { 5 }).map(|k| k as f32 * TOGETHER * r).collect();
+            let s = space::group_span(g, &ctx(1.0), &homes);
+            if space::spots(&zones, &[], -s.0, s.1).is_empty() {
+                bad.push(g.name());
+            }
+        }
+        assert!(bad.is_empty(), "no room for {bad:?}");
     }
 
     #[test]
