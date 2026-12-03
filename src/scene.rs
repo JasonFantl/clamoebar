@@ -2998,7 +2998,9 @@ mod tests {
                     let slip = past && sc.roam_left > 0.0;
                     slips += slip as usize;
                     let fancy = past && !slip;
-                    let act = c.act.as_ref().is_some_and(|a| !a.act.quiet());
+                    // Just arrived, starting next frame what it came for: still the same big thing.
+                    let booked = c.trip.is_none() && c.then.as_ref().is_some_and(|a| !a.act.quiet());
+                    let act = booked || c.act.as_ref().is_some_and(|a| !a.act.quiet());
                     big += (!member && (fancy || act)) as usize;
                     let strolling = c.trip.as_ref().is_some_and(|tr| tr.kind == Trip::Stroll);
                     let still = c.act.as_ref().is_some_and(|a| a.act.quiet());
