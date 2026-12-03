@@ -34,6 +34,7 @@ struct Tail {
 #[derive(Default)]
 pub struct Watcher {
     tails: HashMap<String, Tail>,
+    titles: HashMap<String, Titles>,
     next: Option<Instant>,
 }
 
@@ -57,6 +58,17 @@ impl Watcher {
             }
         }
         changed
+    }
+
+    /// Its name is only on its tag, which shows while the pointer is on it.
+    /// So read it then: only what was added since last time.
+    pub fn name(&mut self, world: &mut World, id: &str) {
+        self.titles.retain(|id, _| world.get(id).is_some());
+        let Some(s) = world.sessions.iter_mut().find(|s| s.id == id && !s.transcript.is_empty()) else { return };
+        let t = self.titles.entry(s.id.clone()).or_default();
+        if t.update(&s.transcript).is_some() {
+            s.named = t.best().map(|t| crate::state::clean_title(&t, crate::state::TITLE_MAX)).unwrap_or_default();
+        }
     }
 
     fn read(&mut self, id: &str, path: &str) -> std::io::Result<Vec<Line>> {
@@ -100,33 +112,65 @@ impl Watcher {
     }
 }
 
-/// The session's title: yours if you renamed it, or else Claude's. It is
-/// written again every so often, so the end of the file is enough.
+/// The session's title: yours if you renamed it (the desktop app names its
+/// sessions this way too), or else Claude's. It is written again every so
+/// often, so the end of the file is enough.
 pub fn title(path: &str) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
-    // As in `read`.
-    if !meta.is_file() || !path.ends_with(".jsonl") {
-        return None;
+    let mut t = Titles::default();
+    t.update(path)?;
+    t.best()
+}
+
+/// Titles found so far in one transcript, and how far it has been read.
+#[derive(Default)]
+struct Titles {
+    path: String,
+    at: u64,
+    custom: Option<String>,
+    ai: Option<String>,
+}
+
+impl Titles {
+    fn best(&self) -> Option<String> {
+        self.custom.clone().or(self.ai.clone())
     }
-    let mut file = std::fs::File::open(path).ok()?;
-    file.seek(SeekFrom::Start(meta.len().saturating_sub(MOST))).ok()?;
-    let mut end = vec![];
-    file.take(MOST).read_to_end(&mut end).ok()?;
-    let (mut custom, mut ai) = (None, None);
-    for line in end.split(|b| *b == b'\n') {
-        // The type comes first. A title quoted in a message does not count.
-        let (key, to) = if line.starts_with(br#"{"type":"custom-title""#) {
-            ("customTitle", &mut custom)
-        } else if line.starts_with(br#"{"type":"ai-title""#) {
-            ("aiTitle", &mut ai)
-        } else {
-            continue;
-        };
-        if let Some(t) = serde_json::from_slice::<Value>(line).ok().and_then(|v| v[key].as_str().map(str::to_string)) {
-            *to = Some(t).filter(|t| !t.trim().is_empty());
+
+    /// Read what was added since last time, only whole lines. The first time,
+    /// or if the file was replaced, the end of it.
+    fn update(&mut self, path: &str) -> Option<()> {
+        let meta = std::fs::metadata(path).ok()?;
+        // As in `read`.
+        if !meta.is_file() || !path.ends_with(".jsonl") {
+            return None;
         }
+        let len = meta.len();
+        if self.path != path || len < self.at || len - self.at > MOST {
+            *self = Titles { path: path.to_string(), at: len.saturating_sub(MOST), ..Titles::default() };
+        }
+        if len == self.at {
+            return Some(());
+        }
+        let mut file = std::fs::File::open(path).ok()?;
+        file.seek(SeekFrom::Start(self.at)).ok()?;
+        let mut new = vec![];
+        file.take(len - self.at).read_to_end(&mut new).ok()?;
+        let whole = new.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        self.at += whole as u64;
+        for line in new[..whole].split(|b| *b == b'\n') {
+            // The type comes first. A title quoted in a message does not count.
+            let (key, to) = if line.starts_with(br#"{"type":"custom-title""#) {
+                ("customTitle", &mut self.custom)
+            } else if line.starts_with(br#"{"type":"ai-title""#) {
+                ("aiTitle", &mut self.ai)
+            } else {
+                continue;
+            };
+            if let Some(t) = serde_json::from_slice::<Value>(line).ok().and_then(|v| v[key].as_str().map(str::to_string)) {
+                *to = Some(t).filter(|t| !t.trim().is_empty());
+            }
+        }
+        Some(())
     }
-    custom.or(ai)
 }
 
 fn parse(line: &[u8]) -> Option<Line> {
@@ -277,6 +321,35 @@ mod tests {
         assert_eq!(poll(&mut w), Status::Working);
         std::fs::remove_file(&path).unwrap();
         assert_eq!(poll(&mut w), Status::Working, "a missing file is fine");
+    }
+
+    /// The desktop app names its sessions in the transcript. That name is on
+    /// the tag, and follows renames, even while the session sleeps.
+    #[test]
+    fn tags_follow_the_name_in_the_transcript() {
+        let path = std::env::temp_dir().join(format!("clamoebar-named-{}.jsonl", std::process::id()));
+        let p = path.to_str().unwrap().to_string();
+        let mut file = std::fs::File::create(&path).unwrap();
+        let mut add = |s: &str| file.write_all(s.as_bytes()).unwrap();
+        let (mut w, mut watch) = (World::default(), Watcher::default());
+        // Pointed at.
+        let mut poll = |w: &mut World| {
+            watch.name(w, "a");
+            w.get("a").unwrap().named.clone()
+        };
+        add(&format!("{}\n", r#"{"type":"ai-title","aiTitle":"Early guess","sessionId":"a"}"#));
+        w.apply(&json!({"session_id": "a", "cwd": "/x", "hook_event_name": "UserPromptSubmit", "transcript_path": p, "prompt": "hello there"}), Instant::now());
+        assert_eq!(poll(&mut w), "EARLY GUESS");
+        add(r#"{"type":"custom-title","customTitle":"Fingerprint unlock"#);
+        assert_eq!(poll(&mut w), "EARLY GUESS", "half a line");
+        add(&format!("{}\n", r#" at first login","sessionId":"a"}"#));
+        assert_eq!(poll(&mut w), "FINGERPRINT UNLOCK AT");
+        w.get_mut_for_test("a").status = Status::Asleep;
+        add(&format!("{}\n", r#"{"type":"custom-title","customTitle":"Side chat","sessionId":"a"}"#));
+        assert_eq!(poll(&mut w), "SIDE CHAT");
+        assert_eq!(w.get("a").unwrap().title, "HELLO THERE", "kept in case the name goes");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(poll(&mut w), "SIDE CHAT", "a missing file is fine");
     }
 
     #[test]

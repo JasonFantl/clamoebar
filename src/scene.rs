@@ -2348,7 +2348,9 @@ fn label_for(s: &Session, now: Instant) -> Vec<String> {
         status.push_str(&format!(" +{} AGENTS", s.subagent_ids.len()));
     }
     let mut v = vec![name];
-    if !s.title.is_empty() {
+    if !s.named.is_empty() {
+        v.push(s.named.clone());
+    } else if !s.title.is_empty() {
         v.push(s.title.clone());
     }
     v.push(status);

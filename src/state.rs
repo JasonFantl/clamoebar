@@ -83,6 +83,9 @@ pub struct Session {
     pub variant: u8,
     /// Session title, or the start of the first prompt. Tells same-repo sessions apart.
     pub title: String,
+    /// Its name in the transcript: given by you or the desktop app, or else
+    /// Claude's. Shown instead of `title` when there is one.
+    pub named: String,
     /// Its transcript file. See `transcript`.
     pub transcript: String,
     /// When you last sent it a prompt, or we first heard of it.
@@ -237,9 +240,14 @@ fn is_report(prompt: &str) -> bool {
     prompt.trim_start().starts_with("<task-notification>") || prompt.contains("\n<task-notification>")
 }
 
+/// The longest title on a tag.
+pub const TITLE_MAX: usize = 24;
+
 /// Keep only characters the pixel font can draw; squash the rest to spaces.
+/// If it is too long, end it at a space rather than halfway through a word.
 pub fn clean_title(raw: &str, max: usize) -> String {
     let mut out = String::new();
+    let mut cut = false;
     for c in raw.chars() {
         let c = c.to_ascii_uppercase();
         let ok = c.is_ascii_alphanumeric() || "-_./!".contains(c);
@@ -247,9 +255,15 @@ pub fn clean_title(raw: &str, max: usize) -> String {
         if c == ' ' && (out.is_empty() || out.ends_with(' ')) {
             continue;
         }
-        out.push(c);
         if out.chars().count() >= max {
+            cut = c != ' ';
             break;
+        }
+        out.push(c);
+    }
+    if cut {
+        if let Some(i) = out.rfind(' ').filter(|i| *i >= max / 2) {
+            out.truncate(i);
         }
     }
     out.trim_end().to_string()
@@ -305,6 +319,7 @@ impl World {
             session_seed: fnv1a(id),
             variant,
             title: String::new(),
+            named: String::new(),
             transcript: String::new(),
             prompted_at: SystemTime::now(),
             compacting: None,
@@ -416,7 +431,7 @@ impl World {
                     s.unread.clear();
                 }
                 if let Some(t) = ev.get("session_title").and_then(Value::as_str) {
-                    s.title = clean_title(t, 24);
+                    s.title = clean_title(t, TITLE_MAX);
                 }
             }
             "UserPromptSubmit" | "UserPromptExpansion" => {
@@ -432,7 +447,7 @@ impl World {
                 }
                 if s.title.is_empty() {
                     if let Some(p) = ev.get("prompt").and_then(Value::as_str).filter(|p| !is_report(p)) {
-                        s.title = clean_title(p, 24);
+                        s.title = clean_title(p, TITLE_MAX);
                     }
                 }
                 set(s, Status::Working)
@@ -649,6 +664,11 @@ impl World {
         }
         s.hidden = true;
         true
+    }
+
+    #[cfg(test)]
+    pub fn get_mut_for_test(&mut self, id: &str) -> &mut Session {
+        self.sessions.iter_mut().find(|s| s.id == id).unwrap()
     }
 
     pub fn remove(&mut self, id: &str) {
@@ -1066,6 +1086,16 @@ mod tests {
     }
 
     #[test]
+    fn long_titles_end_at_a_word() {
+        assert_eq!(clean_title("Fingerprint unlock at first login on COSMIC", TITLE_MAX), "FINGERPRINT UNLOCK AT");
+        assert_eq!(clean_title("Caps lock remapping to arrow keys", TITLE_MAX), "CAPS LOCK REMAPPING TO");
+        assert_eq!(clean_title("New laptop setup (fork)", TITLE_MAX), "NEW LAPTOP SETUP FORK");
+        assert_eq!(clean_title("exactly twenty-four char", TITLE_MAX), "EXACTLY TWENTY-FOUR CHAR");
+        assert_eq!(clean_title("exactly twenty-four char and more", TITLE_MAX), "EXACTLY TWENTY-FOUR CHAR");
+        assert_eq!(clean_title("averyveryverylongsinglewordhere", TITLE_MAX), "AVERYVERYVERYLONGSINGLEW", "no space to end at");
+    }
+
+    #[test]
     fn full_turn() {
         let t0 = Instant::now();
         let mut w = World::default();
@@ -1109,7 +1139,7 @@ mod tests {
         let t0 = Instant::now();
         let mut w = World::default();
         w.apply(&ev("UserPromptSubmit", json!({"prompt": "Fix the parser's tests, please"})), t0);
-        assert_eq!(w.get("s1").unwrap().title, "FIX THE PARSER S TESTS P");
+        assert_eq!(w.get("s1").unwrap().title, "FIX THE PARSER S TESTS");
         w.apply(&ev("PermissionRequest", json!({})), t0);
         assert!(!w.get("s1").unwrap().acked);
         w.sessions[0].acked = true;

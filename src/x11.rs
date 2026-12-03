@@ -410,7 +410,11 @@ impl Overlay {
 
     fn point(&mut self, (x, y): (f64, f64)) -> bool {
         self.scene.pointer = Some((x as f32, y as f32));
-        self.scene.hovered = self.scene.hit(x, y);
+        let hit = self.scene.hit(x, y);
+        if let Some(id) = hit.as_ref().filter(|h| self.scene.hovered.as_ref() != Some(h)) {
+            self.transcripts.name(&mut self.world, id);
+        }
+        self.scene.hovered = hit;
         true
     }
 
